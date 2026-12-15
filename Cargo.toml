@@ -1,0 +1,19 @@
+[package]
+name = "impedance-explorable"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+console_error_panic_hook = "0.1.7"
+leptos = { version = "0.8.23", features = ["csr"] }
+leptos-bevy-canvas = "0.7.0"
+bevy = { version = "0.20", features = [
+    "bevy_pbr",
+    "bevy_picking",
+    "bevy_window",
+    "bevy_winit",
+    "mesh_picking",
+    "tonemapping_luts",
+    "webgl2",
+    "web",
+] }
