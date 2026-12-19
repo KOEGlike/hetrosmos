@@ -3652,6 +3652,7 @@ dependencies = [
  "console_error_panic_hook",
  "leptos",
  "leptos-bevy-canvas",
+ "petgraph",
 ]
 
 [[package]]

@@ -17,3 +17,4 @@ bevy = { version = "0.20", features = [
     "webgl2",
     "web",
 ] }
+petgraph = "0.8.3"
