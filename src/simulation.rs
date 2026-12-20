@@ -95,11 +95,6 @@ impl PCB {
             };
 
             for edge_index in edge_indices {
-                let len = match self.trace_len(edge_index) {
-                    Some(len) => len,
-                    None => continue,
-                };
-
                 let (source, dest) = match self.traces.edge_endpoints(edge_index) {
                     Some(x) => x,
                     None => continue,
@@ -110,36 +105,46 @@ impl PCB {
                     None => continue,
                 };
 
-                let cell_len = len / trace.nr_of_cells as f64;
-                let cell_r = trace.r_per_m * cell_len;
-
                 if source == node_index {
-                    trace
-                        .fwd_next
-                        .push_front(v - trace.bwd.front().copied().unwrap_or_default());
+                    trace.fwd_next[0] = v - trace.bwd.front().copied().unwrap_or_default();
                 } else if dest == node_index {
-                    trace
-                        .bwd_next
-                        .push_back(v - trace.fwd.back().copied().unwrap_or_default());
+                    let last = trace.nr_of_cells - 1;
+                    trace.bwd_next[last] = v - trace.fwd.back().copied().unwrap_or_default();
                 }
-
-                for j in 0..(trace.nr_of_cells - 2) {
-                    let a1 = trace.fwd[j];
-                    let a2 = trace.bwd[j + 1];
-
-                    let i = 2.0 * (a1 - a2) / (2.0 * z + cell_r);
-
-                    trace.fwd_next[j + 1] = a2 + i * trace.impedance;
-                    trace.bwd_next[j] = a1 - i * trace.impedance;
-                }
-
-                trace.bwd_next.pop_front();
-                trace.fwd_next.pop_back();
-
-                trace.bwd.clone_from(&trace.bwd_next);
-                trace.fwd.clone_from(&trace.fwd_next);
             }
         }
+
+        let edges: Vec<_> = self.traces.edge_indices().collect();
+
+        for edge_index in edges {
+            let len = match self.trace_len(edge_index) {
+                Some(len) => len,
+                None => continue,
+            };
+
+            let trace = match self.traces.edge_weight_mut(edge_index) {
+                Some(t) => t,
+                None => continue,
+            };
+
+            let cell_len = len / trace.nr_of_cells as f64;
+            let cell_r = trace.r_per_m * cell_len;
+
+            for j in 0..(trace.nr_of_cells - 1) {
+                let a1 = trace.fwd[j];
+                let a2 = trace.bwd[j + 1];
+
+                let i = 2.0 * (a1 - a2) / (2.0 * trace.impedance + cell_r);
+
+                trace.fwd_next[j + 1] = a2 + i * trace.impedance;
+                trace.bwd_next[j] = a1 - i * trace.impedance;
+            }
+
+            trace.bwd.clone_from(&trace.bwd_next);
+            trace.fwd.clone_from(&trace.fwd_next);
+        }
+
+        self.t_s += self.dt_s;
     }
 
     pub fn add_trace(&mut self, a: NodeIndex, b: NodeOrCoord, trace: Trace) -> Option<EdgeIndex> {
