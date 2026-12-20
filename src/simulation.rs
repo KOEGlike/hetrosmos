@@ -1,4 +1,4 @@
-use std::{cell, collections::VecDeque, f64::consts::PI};
+use std::{cell, collections::VecDeque, f64::consts::PI, marker::PhantomData};
 
 use leptos::reactive::owner::StorageAccess;
 use petgraph::{
@@ -11,35 +11,64 @@ use petgraph::{
 
 pub type Coord = (f64, f64);
 
-pub struct PCB {
+pub struct PCB<S: SimulationState> {
     dt_s: f64,
     t_s: f64,
     pub pcb_thickness: f64,
     // Nodes are the coordinates of the trace ends
-    traces: StableGraph<Node, Trace, Directed>,
+    graph: StableGraph<Node, Trace, Directed>,
+    marker: PhantomData<S>,
 }
 
-impl PCB {
-    pub fn new(dt_s: f64, pcb_thickness: f64) -> PCB {
-        PCB {
-            dt_s,
-            t_s: 0.0,
-            pcb_thickness,
-            traces: StableGraph::new(),
-        }
+trait SimulationState {}
+pub enum Running {}
+pub enum Editable {}
+
+impl SimulationState for Running {}
+impl SimulationState for Editable {}
+
+impl<S: SimulationState> PCB<S> {
+    pub fn trace_len(&self, trace: EdgeIndex) -> Option<f64> {
+        let (a, b) = self.graph.edge_endpoints(trace)?;
+        self.node_dist(NodeOrCoord::Node(a), NodeOrCoord::Node(b))
     }
 
+    pub fn node_dist(&self, a: NodeOrCoord, b: NodeOrCoord) -> Option<f64> {
+        let get_coord = |node_or_coord: NodeOrCoord| -> Option<Coord> {
+            match node_or_coord {
+                NodeOrCoord::Node(node) => self.graph.node_weight(node).map(|n| n.coordinates),
+                NodeOrCoord::Coordinate(coord) => Some(coord),
+            }
+        };
+
+        let a_coord = get_coord(a)?;
+
+        let b_coord = get_coord(b)?;
+
+        Some(Self::dist(a_coord, b_coord))
+    }
+
+    pub fn get_traces(&self) -> &StableGraph<Node, Trace, Directed> {
+        &self.graph
+    }
+
+    pub fn dist(a: Coord, b: Coord) -> f64 {
+        ((a.0 - b.0).powi(2) + (a.1 - b.1).powi(2)).sqrt()
+    }
+}
+
+impl PCB<Running> {
     pub fn step(&mut self) {
-        let nodes: Vec<_> = self.traces.node_indices().collect();
+        let nodes: Vec<_> = self.graph.node_indices().collect();
 
         for node_index in nodes {
-            let node = self.traces[node_index];
+            let node = self.graph[node_index];
 
             let edge_indices: Vec<_> = self
-                .traces
+                .graph
                 .edges_directed(node_index, Outgoing)
                 .chain(
-                    self.traces
+                    self.graph
                         .edges_directed(node_index, Incoming)
                         .filter(|e| e.source() != e.target()),
                 )
@@ -47,10 +76,10 @@ impl PCB {
                 .collect();
 
             let edge_outgoing_indices: Vec<_> =
-                self.traces.edges_directed(node_index, Outgoing).collect();
+                self.graph.edges_directed(node_index, Outgoing).collect();
 
             let edge_incoming_indices: Vec<_> =
-                self.traces.edges_directed(node_index, Incoming).collect();
+                self.graph.edges_directed(node_index, Incoming).collect();
 
             let v = match node.element {
                 Some(Element::Source {
@@ -62,7 +91,7 @@ impl PCB {
                 _ => {
                     let g: f64 = edge_indices
                         .iter()
-                        .map(|e| 1.0 / self.traces[*e].impedance)
+                        .map(|e| 1.0 / self.graph[*e].impedance)
                         .sum();
 
                     let g = g + node.element.map_or(0.0, |e| 1.0 / e.r());
@@ -95,12 +124,12 @@ impl PCB {
             };
 
             for edge_index in edge_indices {
-                let (source, dest) = match self.traces.edge_endpoints(edge_index) {
+                let (source, dest) = match self.graph.edge_endpoints(edge_index) {
                     Some(x) => x,
                     None => continue,
                 };
 
-                let trace = match self.traces.edge_weight_mut(edge_index) {
+                let trace = match self.graph.edge_weight_mut(edge_index) {
                     Some(t) => t,
                     None => continue,
                 };
@@ -114,7 +143,7 @@ impl PCB {
             }
         }
 
-        let edges: Vec<_> = self.traces.edge_indices().collect();
+        let edges: Vec<_> = self.graph.edge_indices().collect();
 
         for edge_index in edges {
             let len = match self.trace_len(edge_index) {
@@ -122,7 +151,7 @@ impl PCB {
                 None => continue,
             };
 
-            let trace = match self.traces.edge_weight_mut(edge_index) {
+            let trace = match self.graph.edge_weight_mut(edge_index) {
                 Some(t) => t,
                 None => continue,
             };
@@ -147,6 +176,50 @@ impl PCB {
         self.t_s += self.dt_s;
     }
 
+    pub fn edit(mut self) -> PCB<Editable> {
+        for edge in self.graph.edge_indices().collect::<Vec<_>>() {
+            let w = &mut self.graph[edge];
+            w.bwd.iter_mut().for_each(|x| *x = 0.0);
+            w.fwd.iter_mut().for_each(|x| *x = 0.0);
+        }
+        PCB {
+            dt_s: self.dt_s,
+            t_s: self.t_s,
+            pcb_thickness: self.pcb_thickness,
+            graph: self.graph,
+            marker: PhantomData,
+        }
+    }
+}
+
+impl PCB<Editable> {
+    pub fn new(dt_s: f64, pcb_thickness: f64) -> PCB<Editable> {
+        PCB {
+            dt_s,
+            t_s: 0.0,
+            pcb_thickness,
+            graph: StableGraph::new(),
+            marker: PhantomData,
+        }
+    }
+
+    pub fn add_element(&mut self, coord: Coord, element: Element) -> NodeIndex {
+        self.graph.add_node(Node {
+            coordinates: coord,
+            element: Some(element),
+        })
+    }
+
+    pub fn update_trace(
+        &mut self,
+        trace_index: EdgeIndex,
+        mut update: impl FnMut(&mut Trace),
+    ) -> Option<()> {
+        let trace = self.graph.edge_weight_mut(trace_index)?;
+        update(trace);
+        Some(())
+    }
+
     pub fn add_trace(&mut self, a: NodeIndex, b: NodeOrCoord, trace: Trace) -> Option<EdgeIndex> {
         let len = self.node_dist(NodeOrCoord::Node(a), b)?;
 
@@ -154,13 +227,13 @@ impl PCB {
 
         let b = match b {
             NodeOrCoord::Node(b) => (b),
-            NodeOrCoord::Coordinate(b_coord) => self.traces.add_node(Node {
+            NodeOrCoord::Coordinate(b_coord) => self.graph.add_node(Node {
                 coordinates: b_coord,
                 element: None,
             }),
         };
 
-        Some(self.traces.add_edge(
+        Some(self.graph.add_edge(
             a,
             b,
             Trace {
@@ -174,44 +247,20 @@ impl PCB {
         ))
     }
 
-    pub fn trace_len(&self, trace: EdgeIndex) -> Option<f64> {
-        let (a, b) = self.traces.edge_endpoints(trace)?;
-        self.node_dist(NodeOrCoord::Node(a), NodeOrCoord::Node(b))
-    }
-
-    pub fn node_dist(&self, a: NodeOrCoord, b: NodeOrCoord) -> Option<f64> {
-        let get_coord = |node_or_coord: NodeOrCoord| -> Option<Coord> {
-            match node_or_coord {
-                NodeOrCoord::Node(node) => self.traces.node_weight(node).map(|n| n.coordinates),
-                NodeOrCoord::Coordinate(coord) => Some(coord),
-            }
-        };
-
-        let a_coord = get_coord(a)?;
-
-        let b_coord = get_coord(b)?;
-
-        Some(Self::dist(a_coord, b_coord))
-    }
-
-    pub fn dist(a: Coord, b: Coord) -> f64 {
-        ((a.0 - b.0).powi(2) + (a.1 - b.1).powi(2)).sqrt()
-    }
-
     pub fn remove_trace(&mut self, trace: EdgeIndex) -> Option<Trace> {
-        let (a, b) = self.traces.edge_endpoints(trace)?;
+        let (a, b) = self.graph.edge_endpoints(trace)?;
 
-        let weight = self.traces.remove_edge(trace);
+        let weight = self.graph.remove_edge(trace);
 
         let mut remove_node_if_empty = |node: NodeIndex| {
-            let unused = self.traces.neighbors_undirected(node).next().is_none();
+            let unused = self.graph.neighbors_undirected(node).next().is_none();
             let has_element = self
-                .traces
+                .graph
                 .node_weight(node)
                 .map_or(false, |n| n.element.is_some());
 
             if unused && !has_element {
-                self.traces.remove_node(node);
+                self.graph.remove_node(node);
             }
         };
 
@@ -221,8 +270,14 @@ impl PCB {
         weight
     }
 
-    pub fn get_traces(&self) -> &StableGraph<Node, Trace, Directed> {
-        &self.traces
+    pub fn simulate(self) -> PCB<Running> {
+        PCB {
+            dt_s: self.dt_s,
+            t_s: self.t_s,
+            pcb_thickness: self.pcb_thickness,
+            graph: self.graph,
+            marker: PhantomData,
+        }
     }
 }
 
