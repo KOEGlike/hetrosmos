@@ -24,15 +24,14 @@ impl PCB {
         }
     }
 
-    pub fn step(&mut self) {}
+    pub fn step(&mut self) {
+        for edge in self.traces.edges(a) {}
+    }
 
     pub fn add_trace(&mut self, a: NodeIndex, b: NodeOrCoord, trace: Trace) -> Option<EdgeIndex> {
-        let len = match self.node_dist(NodeOrCoord::Node(a), b) {
-            Some(l) => l,
-            None => return None,
-        };
+        let len = self.node_dist(NodeOrCoord::Node(a), b)?;
 
-        let nr_of_cells = ((trace.velocity_m_per_s * len) / self.dt_s).round() as usize;
+        let nr_of_cells = (((trace.velocity_m_per_s / len) / self.dt_s).round() as usize).max(1);
 
         let b = match b {
             NodeOrCoord::Node(b) => (b),
@@ -53,6 +52,11 @@ impl PCB {
                 ..trace
             },
         ))
+    }
+
+    pub fn trace_len(&self, trace: EdgeIndex) -> Option<f64> {
+        let (a, b) = self.traces.edge_endpoints(trace)?;
+        self.node_dist(NodeOrCoord::Node(a), NodeOrCoord::Node(b))
     }
 
     pub fn node_dist(&self, a: NodeOrCoord, b: NodeOrCoord) -> Option<f64> {
@@ -80,7 +84,13 @@ impl PCB {
         let weight = self.traces.remove_edge(trace);
 
         let mut remove_node_if_empty = |node: NodeIndex| {
-            if self.traces.edges(node).peekable().peek().is_none() {
+            let unused = self.traces.neighbors_undirected(node).next().is_none();
+            let has_element = self
+                .traces
+                .node_weight(node)
+                .map_or(false, |n| n.element.is_some());
+
+            if unused && !has_element {
                 self.traces.remove_node(node);
             }
         };
@@ -117,7 +127,6 @@ pub enum Element {
     },
 }
 
-/// 0 to 1
 pub enum SourceWaveform {
     Step { rise_s: f64 },
     Pulse { t0_s: f64, width_s: f64 },
