@@ -1,15 +1,19 @@
-use std::f64::consts::PI;
+use std::{cell, collections::VecDeque, f64::consts::PI};
 
+use leptos::reactive::owner::StorageAccess;
 use petgraph::{
     Directed,
     graph::{EdgeIndex, NodeIndex},
+    prelude::*,
     stable_graph::StableGraph,
+    visit::{EdgeRef, IntoEdgeReferences, IntoNodeReferences},
 };
 
 pub type Coord = (f64, f64);
 
 pub struct PCB {
     dt_s: f64,
+    t_s: f64,
     pub pcb_thickness: f64,
     // Nodes are the coordinates of the trace ends
     traces: StableGraph<Node, Trace, Directed>,
@@ -19,19 +23,129 @@ impl PCB {
     pub fn new(dt_s: f64, pcb_thickness: f64) -> PCB {
         PCB {
             dt_s,
+            t_s: 0.0,
             pcb_thickness,
             traces: StableGraph::new(),
         }
     }
 
     pub fn step(&mut self) {
-        for edge in self.traces.edges(a) {}
+        let nodes: Vec<_> = self.traces.node_indices().collect();
+
+        for node_index in nodes {
+            let node = self.traces[node_index];
+
+            let edge_indices: Vec<_> = self
+                .traces
+                .edges_directed(node_index, Outgoing)
+                .chain(
+                    self.traces
+                        .edges_directed(node_index, Incoming)
+                        .filter(|e| e.source() != e.target()),
+                )
+                .map(|e| e.id())
+                .collect();
+
+            let edge_outgoing_indices: Vec<_> =
+                self.traces.edges_directed(node_index, Outgoing).collect();
+
+            let edge_incoming_indices: Vec<_> =
+                self.traces.edges_directed(node_index, Incoming).collect();
+
+            let v = match node.element {
+                Some(Element::Source {
+                    voltage,
+                    voltage_ramp,
+                    r,
+                }) if r == 0.0 => voltage * voltage_ramp.value(self.t_s),
+                Some(Element::RToGND(r)) if r == 0.0 => 0.0,
+                _ => {
+                    let g: f64 = edge_indices
+                        .iter()
+                        .map(|e| 1.0 / self.traces[*e].impedance)
+                        .sum();
+
+                    let g = g + node.element.map_or(0.0, |e| 1.0 / e.r());
+
+                    let v: f64 = edge_outgoing_indices
+                        .iter()
+                        .map(|e| (e.weight().bwd.front(), e.weight().impedance))
+                        .chain(
+                            edge_incoming_indices
+                                .iter()
+                                .filter(|e| e.source() != e.target())
+                                .map(|e| (e.weight().fwd.back(), e.weight().impedance)),
+                        )
+                        .map(|e| 2.0 * e.0.copied().unwrap_or_default() / e.1)
+                        .sum();
+
+                    let v = v + node.element.map_or(0.0, |e| match e {
+                        Element::RToGND(_) => 0.0,
+                        Element::Source {
+                            voltage,
+                            voltage_ramp,
+                            r,
+                        } => (voltage * voltage_ramp.value(self.t_s)) / r,
+                    });
+
+                    let v = v / g;
+
+                    v
+                }
+            };
+
+            for edge_index in edge_indices {
+                let len = match self.trace_len(edge_index) {
+                    Some(len) => len,
+                    None => continue,
+                };
+
+                let (source, dest) = match self.traces.edge_endpoints(edge_index) {
+                    Some(x) => x,
+                    None => continue,
+                };
+
+                let trace = match self.traces.edge_weight_mut(edge_index) {
+                    Some(t) => t,
+                    None => continue,
+                };
+
+                let cell_len = len / trace.nr_of_cells as f64;
+                let cell_r = trace.r_per_m * cell_len;
+
+                if source == node_index {
+                    trace
+                        .fwd_next
+                        .push_front(v - trace.bwd.front().copied().unwrap_or_default());
+                } else if dest == node_index {
+                    trace
+                        .bwd_next
+                        .push_back(v - trace.fwd.back().copied().unwrap_or_default());
+                }
+
+                for j in 0..(trace.nr_of_cells - 2) {
+                    let a1 = trace.fwd[j];
+                    let a2 = trace.bwd[j + 1];
+
+                    let i = 2.0 * (a1 - a2) / (2.0 * z + cell_r);
+
+                    trace.fwd_next[j + 1] = a2 + i * trace.impedance;
+                    trace.bwd_next[j] = a1 - i * trace.impedance;
+                }
+
+                trace.bwd_next.pop_front();
+                trace.fwd_next.pop_back();
+
+                trace.bwd.clone_from(&trace.bwd_next);
+                trace.fwd.clone_from(&trace.fwd_next);
+            }
+        }
     }
 
     pub fn add_trace(&mut self, a: NodeIndex, b: NodeOrCoord, trace: Trace) -> Option<EdgeIndex> {
         let len = self.node_dist(NodeOrCoord::Node(a), b)?;
 
-        let nr_of_cells = (((trace.velocity_m_per_s / len) / self.dt_s).round() as usize).max(1);
+        let nr_of_cells = (((len / trace.velocity_m_per_s) / self.dt_s).round() as usize).max(1);
 
         let b = match b {
             NodeOrCoord::Node(b) => (b),
@@ -45,10 +159,11 @@ impl PCB {
             a,
             b,
             Trace {
-                fwd: vec![0.0; nr_of_cells],
-                fwd_next: vec![0.0; nr_of_cells],
-                bwd: vec![0.0; nr_of_cells],
-                bwd_next: vec![0.0; nr_of_cells],
+                fwd: vec![0.0; nr_of_cells].into(),
+                fwd_next: vec![0.0; nr_of_cells].into(),
+                bwd: vec![0.0; nr_of_cells].into(),
+                bwd_next: vec![0.0; nr_of_cells].into(),
+                nr_of_cells,
                 ..trace
             },
         ))
@@ -112,11 +227,13 @@ pub enum NodeOrCoord {
     Coordinate(Coord),
 }
 
+#[derive(Debug, Clone, Copy)]
 pub struct Node {
     pub coordinates: Coord,
     pub element: Option<Element>,
 }
 
+#[derive(Debug, Clone, Copy)]
 pub enum Element {
     RToGND(f64),
     Source {
@@ -127,6 +244,20 @@ pub enum Element {
     },
 }
 
+impl Element {
+    pub fn r(&self) -> f64 {
+        match self {
+            Element::RToGND(r) => *r,
+            Element::Source {
+                voltage,
+                voltage_ramp,
+                r,
+            } => *r,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy)]
 pub enum SourceWaveform {
     Step { rise_s: f64 },
     Pulse { t0_s: f64, width_s: f64 },
@@ -136,28 +267,28 @@ pub enum SourceWaveform {
 
 impl SourceWaveform {
     /// Normalised source value at time `t` (seconds). Multiply by the source amplitude.
-    pub fn value(&self, t: f64) -> f64 {
+    pub fn value(&self, t_s: f64) -> f64 {
         match *self {
             SourceWaveform::Step { rise_s } => {
                 if rise_s <= 0.0 {
-                    return if t >= 0.0 { 1.0 } else { 0.0 };
+                    return if t_s >= 0.0 { 1.0 } else { 0.0 };
                 }
-                (t / rise_s).clamp(0.0, 1.0) // linear ramp 0 -> 1
+                (t_s / rise_s).clamp(0.0, 1.0) // linear ramp 0 -> 1
             }
             SourceWaveform::CosineRamp { rise_s } => {
                 if rise_s <= 0.0 {
-                    return if t >= 0.0 { 1.0 } else { 0.0 };
+                    return if t_s >= 0.0 { 1.0 } else { 0.0 };
                 }
-                let x = (t / rise_s).clamp(0.0, 1.0);
+                let x = (t_s / rise_s).clamp(0.0, 1.0);
                 (1.0 - (PI * x).cos()) / 2.0 // S-curve 0 -> 1
             }
             SourceWaveform::Pulse { t0_s, width_s } => {
-                let x = (t - t0_s) / width_s;
+                let x = (t_s - t0_s) / width_s;
                 (-x * x).exp() // Gaussian, peak 1 at t0
             }
             SourceWaveform::SineBurst { freq_hz, cycles } => {
-                if t >= 0.0 && t < cycles / freq_hz {
-                    (2.0 * PI * freq_hz * t).sin() // between -1 and 1
+                if t_s >= 0.0 && t_s < cycles / freq_hz {
+                    (2.0 * PI * freq_hz * t_s).sin() // between -1 and 1
                 } else {
                     0.0
                 }
@@ -166,12 +297,14 @@ impl SourceWaveform {
     }
 }
 
+#[derive(Debug, Clone)]
 pub struct Trace {
     pub r_per_m: f64,
     pub impedance: f64,
     pub velocity_m_per_s: f64,
-    pub(super) fwd: Vec<f64>,
-    pub(super) bwd: Vec<f64>,
-    pub(super) fwd_next: Vec<f64>,
-    pub(super) bwd_next: Vec<f64>,
+    pub(super) fwd: VecDeque<f64>,
+    pub(super) bwd: VecDeque<f64>,
+    pub(super) fwd_next: VecDeque<f64>,
+    pub(super) bwd_next: VecDeque<f64>,
+    pub(super) nr_of_cells: usize,
 }
