@@ -1,12 +1,44 @@
 {
-  "format_on_save":"on",
+  "format_on_save": "on",
+  "languages": {
+    "Rust": {
+      // Turn on the Tailwind server for .rs files alongside rust-analyzer
+      "language_servers": [
+        "rust-analyzer",
+        "tailwindcss-language-server",
+        "emmet-language-server",
+        "...",
+      ],
+      "formatter": [
+        {
+          "external": {
+            "command": "leptosfmt",
+            "arguments": ["--stdin", "--rustfmt"],
+          },
+        },
+        { "external": { "command": "rustywind", "arguments": ["--stdin"] } },
+      ],
+    },
+  },
   "lsp": {
     "rust-analyzer": {
       "initialization_options": {
         "cargo": {
-          "allFeatures": true // Enable all features
-        }
-      }
-    }
-  }
+          "allFeatures": true, // Enable all features
+        },
+      },
+    },
+    "tailwindcss-language-server": {
+      "settings": {
+        // replaces tailwindCSS.includeLanguages
+        "includeLanguages": {
+          "rust": "html",
+        },
+        // Optional: if it doesn't pick up classes in view! macros, tell it where class strings are
+        "experimental": {
+          "classRegex": ["class\\s*=\\s*\"([^\"]*)\""],
+        },
+      },
+    },
+  },
 }

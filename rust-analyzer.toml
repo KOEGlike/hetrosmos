@@ -1,3 +1,10 @@
 [rustfmt]
-overrideCommand = ["leptosfmt", "--stdin", "--rustfmt", "--rustfmt-args=--edition 2024"]
+overrideCommand = [
+    "leptosfmt",
+    "--stdin",
+    "--rustfmt",
+    "--rustfmt-args=--edition 2024",
+]
 # (optional) other config...
+[cargo]
+targetDir = true
