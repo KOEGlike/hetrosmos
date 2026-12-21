@@ -207,6 +207,14 @@ impl PCB<Editable> {
         }
     }
 
+    pub fn delete_node(&mut self, node_index: NodeIndex) -> Option<Node> {
+        self.graph.remove_node(node_index)
+    }
+
+    pub fn delete_trace(&mut self, trace_index: EdgeIndex) -> Option<Trace> {
+        self.graph.remove_edge(trace_index)
+    }
+
     pub fn add_element(&mut self, coord: Coord, element: Element) -> NodeIndex {
         self.graph.add_node(Node {
             coordinates: coord,
