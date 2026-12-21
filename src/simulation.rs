@@ -49,7 +49,7 @@ impl<S: SimulationState> PCB<S> {
         Some(Self::dist(a_coord, b_coord))
     }
 
-    pub fn get_traces(&self) -> &StableGraph<Node, Trace, Directed> {
+    pub fn get_graph(&self) -> &StableGraph<Node, Trace, Directed> {
         &self.graph
     }
 

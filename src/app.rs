@@ -38,49 +38,97 @@ fn init_bevy_app() -> App {
         MeshPickingPlugin,
         // bevy_inspector_egui::quick::WorldInspectorPlugin::new(),
     ))
-    .add_plugins(HelloPlugin);
+    .add_plugins(PCBVisualisationPlugin);
 
     app
 }
 
-struct HelloPlugin;
+struct PCBVisualisationPlugin;
 
-impl Plugin for HelloPlugin {
+impl Plugin for PCBVisualisationPlugin {
     fn build(&self, app: &mut App) {
-        app.insert_resource(GreetTimer(Timer::from_seconds(2.0, TimerMode::Repeating)));
-        app.add_systems(Startup, add_people);
-        app.add_systems(Update, (update, greet).chain());
+        app.add_systems(Startup, setup);
     }
 }
 
-#[derive(Component)]
-struct Person;
-
-#[derive(Component)]
-struct Name(String);
-
-#[derive(Resource)]
-struct GreetTimer(Timer);
-
-fn add_people(mut commands: Commands) {
-    commands.spawn((Person, Name("John".to_string())));
-    commands.spawn((Person, Name("Jona".to_string())));
-    commands.spawn((Person, Name("Jane".to_string())));
+fn setup(
+    mut commands: Commands,
+    mut meshes: ResMut<Assets<Mesh>>,
+    mut materials: ResMut<Assets<StandardMaterial>>,
+) {
+    commands.spawn((
+        Camera3d::default(),
+        Transform::from_xyz(3.0, 3.0, 5.0).looking_at(
+            Vec3 {
+                x: 0.0,
+                y: 0.0,
+                z: 0.0,
+            },
+            Vec3::Y,
+        ),
+    ));
+    let trace_mesh = meshes.add(Cuboid::new(1.0, 0.1, 0.1));
+    let pad_mesh = meshes.add(Sphere::new(0.1));
+    let material = materials.add(Color::srgb(1.0, 0.0, 0.0));
+    spawn_trace(
+        &mut commands,
+        trace_mesh.clone(),
+        pad_mesh.clone(),
+        material.clone(),
+        Visibility::default(),
+        Vec3::ZERO,
+        Vec3::ZERO.with_x(4.0),
+    );
+    spawn_trace(
+        &mut commands,
+        trace_mesh,
+        pad_mesh,
+        material,
+        Visibility::Hidden,
+        Vec3::ZERO,
+        Vec3 {
+            x: 3.0,
+            y: 0.0,
+            z: 4.0,
+        },
+    );
+    commands.spawn((PointLight::default(), Transform::from_xyz(0.7, 0.7, 0.7)));
 }
 
-fn greet(time: Res<Time>, mut timer: ResMut<GreetTimer>, query: Query<&Name, QueryWith<Person>>) {
-    if timer.0.tick(time.delta()).just_finished() {
-        for name in &query {
-            console_log(&format!("hello {}", name.0));
-        }
-    }
+fn trace_transform(a: Vec3, b: Vec3) -> (Transform, f32) {
+    let len = ((a.x - b.x).powi(2) + (a.z - b.z).powi(2)).sqrt();
+    let rot_pos = Transform::from_translation((a + b) / 2.0)
+        .with_rotation(Quat::from_rotation_arc(Vec3::X, (b - a).normalize()));
+    (rot_pos, len)
 }
 
-fn update(mut query: Query<&mut Name, QueryWith<Person>>) {
-    for mut name in &mut query {
-        if name.0 == "Jona" {
-            name.0 = "Mrs. Jona".to_string();
-            break;
-        }
-    }
+fn spawn_trace(
+    commands: &mut Commands,
+    trace_mesh: Handle<Mesh>,
+    pad_mesh: Handle<Mesh>,
+    material: Handle<StandardMaterial>,
+    visibility: Visibility,
+    a: Vec3,
+    b: Vec3,
+) {
+    let (rot_pos, len) = trace_transform(a, b);
+    commands
+        .spawn((rot_pos, visibility))
+        .with_children(|parent| {
+            parent.spawn((
+                Mesh3d(trace_mesh),
+                MeshMaterial3d(material.clone()),
+                Transform::from_scale(Vec3::ONE.with_x(len)),
+            ));
+            parent.spawn((
+                Mesh3d(pad_mesh.clone()),
+                MeshMaterial3d(material.clone()),
+                Transform::from_translation(Vec3::ZERO.with_x(len / 2.0)),
+            ));
+            parent.spawn((
+                Mesh3d(pad_mesh),
+                MeshMaterial3d(material.clone()),
+                Transform::from_translation(Vec3::ZERO.with_x(-len / 2.0)),
+            ));
+        });
 }

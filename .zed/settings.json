@@ -25,6 +25,7 @@
       "initialization_options": {
         "cargo": {
           "allFeatures": true, // Enable all features
+          "targetDir": true, // Separate target dir so RA doesn't block trunk
         },
       },
     },

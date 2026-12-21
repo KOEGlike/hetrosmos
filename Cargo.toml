@@ -7,15 +7,12 @@ edition = "2024"
 console_error_panic_hook = "0.1.7"
 leptos = { version = "0.8.23", features = ["csr"] }
 leptos-bevy-canvas = "0.7"
-bevy = { version = "0.20", features = [
-    "bevy_pbr",
-    "bevy_picking",
-    "bevy_window",
-    "bevy_winit",
+bevy = { version = "0.20", default-features = false, features = [
+    "3d",
     "mesh_picking",
-    "tonemapping_luts",
     "webgl2",
     "web",
+    "debug",
 ] }
 petgraph = "0.8.3"
 
