@@ -1,12 +1,11 @@
-use std::{cell, collections::VecDeque, f64::consts::PI, marker::PhantomData};
+use std::{collections::VecDeque, f64::consts::PI, marker::PhantomData};
 
-use leptos::reactive::owner::StorageAccess;
 use petgraph::{
     Directed,
     graph::{EdgeIndex, NodeIndex},
     prelude::*,
     stable_graph::StableGraph,
-    visit::{EdgeRef, IntoEdgeReferences, IntoNodeReferences},
+    visit::EdgeRef,
 };
 
 pub type Coord = (f64, f64);
@@ -30,14 +29,16 @@ impl SimulationState for Editable {}
 impl<S: SimulationState> PCB<S> {
     pub fn trace_len(&self, trace: EdgeIndex) -> Option<f64> {
         let (a, b) = self.graph.edge_endpoints(trace)?;
-        self.node_dist(NodeOrCoord::Node(a), NodeOrCoord::Node(b))
+        self.node_dist(NodeIndexOrNode::Index(a), NodeIndexOrNode::Index(b))
     }
 
-    pub fn node_dist(&self, a: NodeOrCoord, b: NodeOrCoord) -> Option<f64> {
-        let get_coord = |node_or_coord: NodeOrCoord| -> Option<Coord> {
+    pub fn node_dist(&self, a: NodeIndexOrNode, b: NodeIndexOrNode) -> Option<f64> {
+        let get_coord = |node_or_coord: NodeIndexOrNode| -> Option<Coord> {
             match node_or_coord {
-                NodeOrCoord::Node(node) => self.graph.node_weight(node).map(|n| n.coordinates),
-                NodeOrCoord::Coordinate(coord) => Some(coord),
+                NodeIndexOrNode::Index(node_index) => {
+                    self.graph.node_weight(node_index).map(|n| n.coordinates)
+                }
+                NodeIndexOrNode::Node(node) => Some(node.coordinates),
             }
         };
 
@@ -55,6 +56,18 @@ impl<S: SimulationState> PCB<S> {
     pub fn dist(a: Coord, b: Coord) -> f64 {
         ((a.0 - b.0).powi(2) + (a.1 - b.1).powi(2)).sqrt()
     }
+
+    fn get_all_node_edge_indices(&self, node_index: NodeIndex) -> Vec<EdgeIndex> {
+        self.graph
+            .edges_directed(node_index, Outgoing)
+            .chain(
+                self.graph
+                    .edges_directed(node_index, Incoming)
+                    .filter(|e| e.source() != e.target()),
+            )
+            .map(|e| e.id())
+            .collect()
+    }
 }
 
 impl PCB<Running> {
@@ -64,16 +77,7 @@ impl PCB<Running> {
         for node_index in nodes {
             let node = self.graph[node_index];
 
-            let edge_indices: Vec<_> = self
-                .graph
-                .edges_directed(node_index, Outgoing)
-                .chain(
-                    self.graph
-                        .edges_directed(node_index, Incoming)
-                        .filter(|e| e.source() != e.target()),
-                )
-                .map(|e| e.id())
-                .collect();
+            let edge_indices = self.get_all_node_edge_indices(node_index);
 
             let edge_outgoing_indices: Vec<_> =
                 self.graph.edges_directed(node_index, Outgoing).collect();
@@ -184,7 +188,7 @@ impl PCB<Running> {
         }
         PCB {
             dt_s: self.dt_s,
-            t_s: self.t_s,
+            t_s: 0.0,
             pcb_thickness: self.pcb_thickness,
             graph: self.graph,
             marker: PhantomData,
@@ -217,34 +221,64 @@ impl PCB<Editable> {
     ) -> Option<()> {
         let trace = self.graph.edge_weight_mut(trace_index)?;
         update(trace);
+        self.resize_cells(trace_index)
+    }
+
+    pub fn update_node(
+        &mut self,
+        node_index: NodeIndex,
+        mut update: impl FnMut(&mut Node),
+    ) -> Option<()> {
+        let node = self.graph.node_weight_mut(node_index)?;
+
+        update(node);
+
+        let edge_indices = self.get_all_node_edge_indices(node_index);
+
+        for edge_index in edge_indices {
+            self.resize_cells(edge_index);
+        }
+
         Some(())
     }
 
-    pub fn add_trace(&mut self, a: NodeIndex, b: NodeOrCoord, trace: Trace) -> Option<EdgeIndex> {
-        let len = self.node_dist(NodeOrCoord::Node(a), b)?;
+    fn resize_cells(&mut self, trace_index: EdgeIndex) -> Option<()> {
+        let len = self.trace_len(trace_index)?;
+
+        let trace = self.graph.edge_weight_mut(trace_index)?;
 
         let nr_of_cells = (((len / trace.velocity_m_per_s) / self.dt_s).round() as usize).max(1);
 
+        trace.bwd.resize(nr_of_cells, 0.0);
+        trace.fwd.resize(nr_of_cells, 0.0);
+        trace.bwd_next.resize(nr_of_cells, 0.0);
+        trace.fwd_next.resize(nr_of_cells, 0.0);
+        trace.nr_of_cells = nr_of_cells;
+
+        Some(())
+    }
+
+    pub fn add_trace(
+        &mut self,
+        a: NodeIndex,
+        b: NodeIndexOrNode,
+        trace: Trace,
+    ) -> Option<EdgeIndex> {
+        if !trace.is_valid() {
+            return None;
+        }
+
         let b = match b {
-            NodeOrCoord::Node(b) => (b),
-            NodeOrCoord::Coordinate(b_coord) => self.graph.add_node(Node {
-                coordinates: b_coord,
-                element: None,
-            }),
+            NodeIndexOrNode::Index(b) if b == a => return None,
+            NodeIndexOrNode::Index(b) => b,
+            NodeIndexOrNode::Node(node) => self.graph.add_node(node),
         };
 
-        Some(self.graph.add_edge(
-            a,
-            b,
-            Trace {
-                fwd: vec![0.0; nr_of_cells].into(),
-                fwd_next: vec![0.0; nr_of_cells].into(),
-                bwd: vec![0.0; nr_of_cells].into(),
-                bwd_next: vec![0.0; nr_of_cells].into(),
-                nr_of_cells,
-                ..trace
-            },
-        ))
+        let trace_index = self.graph.try_add_edge(a, b, trace).ok()?;
+
+        self.resize_cells(trace_index);
+
+        Some(trace_index)
     }
 
     pub fn remove_trace(&mut self, trace: EdgeIndex) -> Option<Trace> {
@@ -282,9 +316,9 @@ impl PCB<Editable> {
 }
 
 #[derive(Clone, Copy, Debug)]
-pub enum NodeOrCoord {
-    Node(NodeIndex),
-    Coordinate(Coord),
+pub enum NodeIndexOrNode {
+    Index(NodeIndex),
+    Node(Node),
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -367,4 +401,10 @@ pub struct Trace {
     pub(super) fwd_next: VecDeque<f64>,
     pub(super) bwd_next: VecDeque<f64>,
     pub(super) nr_of_cells: usize,
+}
+
+impl Trace {
+    pub fn is_valid(&self) -> bool {
+        self.velocity_m_per_s > 0.0 && self.impedance > 0.0 && self.r_per_m >= 0.0
+    }
 }
