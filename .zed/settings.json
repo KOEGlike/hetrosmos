@@ -13,7 +13,7 @@
         {
           "external": {
             "command": "leptosfmt",
-            "arguments": ["--stdin", "--rustfmt"],
+            "arguments": ["--stdin", "--rustfmt", "--rustfmt-args=--edition 2024"],
           },
         },
         { "external": { "command": "rustywind", "arguments": ["--stdin"] } },
