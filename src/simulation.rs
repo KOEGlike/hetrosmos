@@ -19,7 +19,7 @@ pub struct PCB<S: SimulationState> {
     marker: PhantomData<S>,
 }
 
-trait SimulationState {}
+pub trait SimulationState {}
 pub enum Running {}
 pub enum Editable {}
 
@@ -220,7 +220,15 @@ impl PCB<Editable> {
         mut update: impl FnMut(&mut Trace),
     ) -> Option<()> {
         let trace = self.graph.edge_weight_mut(trace_index)?;
+        let old = trace.clone();
+
         update(trace);
+
+        if !trace.is_valid() {
+            *trace = old;
+            return None;
+        }
+
         self.resize_cells(trace_index)
     }
 
@@ -271,6 +279,7 @@ impl PCB<Editable> {
         let b = match b {
             NodeIndexOrNode::Index(b) if b == a => return None,
             NodeIndexOrNode::Index(b) => b,
+            NodeIndexOrNode::Node(_) if !self.graph.contains_node(a) => return None,
             NodeIndexOrNode::Node(node) => self.graph.add_node(node),
         };
 
@@ -343,8 +352,8 @@ impl Element {
         match self {
             Element::RToGND(r) => *r,
             Element::Source {
-                voltage,
-                voltage_ramp,
+                voltage: _,
+                voltage_ramp: _,
                 r,
             } => *r,
         }
