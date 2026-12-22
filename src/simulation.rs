@@ -20,7 +20,7 @@ pub struct PCB<S: SimulationState> {
     marker: PhantomData<S>,
 }
 
-pub trait SimulationState {}
+pub trait SimulationState: Send + Sync + 'static {}
 pub enum Running {}
 pub enum Editable {}
 
@@ -226,10 +226,10 @@ impl PCB<Editable> {
         self.graph.remove_edge(trace_index)
     }
 
-    pub fn add_element(&mut self, coord: Coord, element: Element) -> NodeIndex {
+    pub fn add_node(&mut self, coord: Coord, element: Option<Element>) -> NodeIndex {
         self.graph.add_node(Node {
             coordinates: coord,
-            element: Some(element),
+            element,
         })
     }
 
@@ -388,7 +388,7 @@ pub enum SourceWaveform {
 }
 
 impl SourceWaveform {
-    /// Normalised source value at time `t` (seconds). Multiply by the source amplitude.
+    /// Normalized source value at time `t` (seconds). Multiply by the source amplitude.
     pub fn value(&self, t_s: f64) -> f64 {
         match *self {
             SourceWaveform::Step { rise_s } => {
@@ -461,12 +461,12 @@ pub fn test_board() -> PCB<Editable> {
         voltage_ramp: SourceWaveform::Step { rise_s: 0.0 },
         r: 50.0,
     };
-    let a = pcb.add_element((0.0, 0.0), source);
-    let b = pcb.add_element((3.0, 0.0), Element::RToGND(50.0));
-    let c = pcb.add_element((3.0, 4.0), Element::RToGND(50.0));
-    pcb.add_trace(a, NodeIndexOrNode::Index(b), Trace::new(0.0, 50.0, 1.5e8))
+    let a = pcb.add_node((0.0, 0.0), Some(source));
+    let b = pcb.add_node((3.0, 0.0), None);
+    let c = pcb.add_node((3.0, 4.0), Some(Element::RToGND(0.0)));
+    pcb.add_trace(a, NodeIndexOrNode::Index(b), Trace::new(5.0, 50.0, 1.5e8))
         .unwrap();
-    pcb.add_trace(a, NodeIndexOrNode::Index(c), Trace::new(0.0, 50.0, 1.5e8))
+    pcb.add_trace(a, NodeIndexOrNode::Index(c), Trace::new(5.0, 100.0, 1.5e8))
         .unwrap();
     pcb
 }

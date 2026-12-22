@@ -1,15 +1,16 @@
+use crate::camera_input::CustomInputPlugin;
+use crate::simulation::{Coord, Editable, PCB, Running, SimulationState, dist, test_board};
 use bevy::{
     asset::{AssetMetaCheck, RenderAssetUsages},
+    camera_controller::pan_orbit_camera::prelude::*,
     mesh::{Indices, PrimitiveTopology},
     prelude::{With as QueryWith, *},
-    render::render_resource::encase::private::Length,
     window::WindowResolution,
 };
 use leptos::{leptos_dom::logging::console_log, prelude::*};
 use leptos_bevy_canvas::prelude::*;
-use petgraph::graph::EdgeIndex;
-
-use crate::simulation::{Editable, PCB, dist, test_board};
+use petgraph::graph::{EdgeIndex, NodeIndex};
+use petgraph::visit::IntoNodeReferences;
 
 #[component]
 pub fn App() -> impl IntoView {
@@ -52,13 +53,42 @@ struct PCBVisualisationPlugin;
 
 impl Plugin for PCBVisualisationPlugin {
     fn build(&self, app: &mut App) {
+        app.add_plugins((DefaultPanOrbitCameraPlugins, CustomInputPlugin));
         app.insert_resource(test_board());
-        app.add_systems(Startup, setup);
+        app.add_systems(
+            Startup,
+            (
+                setup.run_if(resource_exists::<PCB<Editable>>),
+                start_simulation,
+            )
+                .chain(),
+        );
+        app.add_systems(
+            Update,
+            (
+                animate_walls::<Editable>.run_if(resource_exists::<PCB<Editable>>),
+                animate_walls::<Running>.run_if(resource_exists::<PCB<Running>>),
+            ),
+        );
+
+        app.add_systems(
+            FixedUpdate,
+            step_simulation.run_if(resource_exists::<PCB<Running>>),
+        );
     }
 }
 
 #[derive(Component)]
 struct TraceRef(EdgeIndex);
+
+#[derive(Component)]
+struct NodeRef(NodeIndex);
+
+fn start_simulation(world: &mut World) {
+    if let Some(pcb) = world.remove_resource::<PCB<Editable>>() {
+        world.insert_resource(pcb.simulate());
+    }
+}
 
 fn setup(
     mut commands: Commands,
@@ -68,7 +98,8 @@ fn setup(
 ) {
     commands.spawn((
         Camera3d::default(),
-        Transform::from_xyz(5.0, 5.0, 5.0).looking_at(
+        PanOrbitCamera::default(),
+        Transform::from_xyz(10.0, 7.5, 10.0).looking_at(
             Vec3 {
                 x: 0.0,
                 y: 0.0,
@@ -77,7 +108,7 @@ fn setup(
             Vec3::Y,
         ),
     ));
-    let pad_mesh = meshes.add(Sphere::new(0.1));
+
     let material = materials.add(Color::WHITE);
 
     let graph = pcb.get_graph();
@@ -92,50 +123,132 @@ fn setup(
 
         let mesh = meshes.add(wall_mesh(
             &heights,
-            0.5,
+            trace_depth(trace.impedance),
             dist(start.coordinates, end.coordinates) as f32,
         ));
+
+        spawn_trace(
+            &mut commands,
+            mesh,
+            material.clone(),
+            t,
+            pcb_to_world(start.coordinates),
+            pcb_to_world(end.coordinates),
+            Visibility::default(),
+        );
+    }
+
+    let pad_mesh = meshes.add(Sphere::new(0.1));
+    for (node_index, node) in graph.node_references() {
+        spawn_node(
+            &mut commands,
+            pad_mesh.clone(),
+            material.clone(),
+            node_index,
+            pcb_to_world(node.coordinates),
+            Visibility::default(),
+        );
     }
 
     commands.spawn((PointLight::default(), Transform::from_xyz(0.0, 6.0, 4.0)));
 }
 
-fn trace_transform(a: Vec3, b: Vec3) -> (Transform, f32) {
-    let len = ((a.x - b.x).powi(2) + (a.z - b.z).powi(2)).sqrt();
-    let rot_pos = Transform::from_translation((a + b) / 2.0)
-        .with_rotation(Quat::from_rotation_arc(Vec3::X, (b - a).normalize()));
-    (rot_pos, len)
+fn sync_transforms(
+    mut trace_query: Query<(&TraceRef, &Mesh3d, &mut Transform)>,
+    mut node_query: Query<(&NodeRef, &mut Transform)>,
+    pcb: Res<PCB<Editable>>,
+    mut meshes: ResMut<Assets<Mesh>>,
+) {
+    for (trace_index, mesh3d, mut transform) in &mut trace_query {
+        let (trace, start, end) = match pcb.get_trace_and_endpoints(trace_index.0) {
+            Some(l) => l,
+            None => continue,
+        };
+
+        let len = dist(start.coordinates, end.coordinates) as f32;
+
+        let heights: Vec<f32> = trace.cell_voltages().map(|v| v as f32).collect();
+
+        if let Some(mut mesh) = meshes.get_mut(&mesh3d.0) {
+            *mesh = wall_mesh(&heights, trace_depth(trace.impedance), len);
+        }
+
+        *transform = trace_transform(
+            pcb_to_world(start.coordinates),
+            pcb_to_world(end.coordinates),
+        );
+    }
+
+    for (node_index, mut transform) in &mut node_query {
+        if let Some(node) = pcb.get_graph().node_weight(node_index.0) {
+            *transform = Transform::from_translation(pcb_to_world(node.coordinates));
+        };
+    }
+}
+
+fn step_simulation(mut pcb: ResMut<PCB<Running>>) {
+    pcb.step();
+}
+
+fn trace_transform(a: Vec3, b: Vec3) -> Transform {
+    Transform::from_translation(a)
+        .with_rotation(Quat::from_rotation_arc(Vec3::X, (b - a).normalize()))
 }
 
 fn spawn_trace(
     commands: &mut Commands,
-    trace_mesh: Handle<Mesh>,
-    pad_mesh: Handle<Mesh>,
+    mesh: Handle<Mesh>,
     material: Handle<StandardMaterial>,
-    visibility: Visibility,
+    trace_index: EdgeIndex,
     a: Vec3,
     b: Vec3,
+    visibility: Visibility,
 ) {
-    let (rot_pos, len) = trace_transform(a, b);
-    commands
-        .spawn((rot_pos, visibility))
-        .with_children(|parent| {
-            parent.spawn((
-                Mesh3d(trace_mesh),
-                MeshMaterial3d(material.clone()),
-                Transform::from_translation(Vec3::ZERO.with_x(-len / 2.0)),
-            ));
-            parent.spawn((
-                Mesh3d(pad_mesh.clone()),
-                MeshMaterial3d(material.clone()),
-                Transform::from_translation(Vec3::ZERO.with_x(len / 2.0)),
-            ));
-            parent.spawn((
-                Mesh3d(pad_mesh),
-                MeshMaterial3d(material.clone()),
-                Transform::from_translation(Vec3::ZERO.with_x(-len / 2.0)),
-            ));
-        });
+    commands.spawn((
+        Mesh3d(mesh),
+        MeshMaterial3d(material),
+        TraceRef(trace_index),
+        trace_transform(a, b),
+        visibility,
+    ));
+}
+
+fn spawn_node(
+    commands: &mut Commands,
+    mesh: Handle<Mesh>,
+    material: Handle<StandardMaterial>,
+    node_index: NodeIndex,
+    pos: Vec3,
+    visibility: Visibility,
+) {
+    commands.spawn((
+        Mesh3d(mesh),
+        MeshMaterial3d(material),
+        Transform::from_translation(pos),
+        NodeRef(node_index),
+        visibility,
+    ));
+}
+
+fn animate_walls<S: SimulationState>(
+    query: Query<(&TraceRef, &Mesh3d)>,
+    pcb: Res<PCB<S>>,
+    mut meshes: ResMut<Assets<Mesh>>,
+) {
+    for (trace_index, mesh3d) in &query {
+        let (trace, start, end) = match pcb.get_trace_and_endpoints(trace_index.0) {
+            Some(l) => l,
+            None => continue,
+        };
+
+        let len = dist(start.coordinates, end.coordinates) as f32;
+
+        let heights: Vec<f32> = trace.cell_voltages().map(|v| v as f32).collect();
+
+        if let Some(mut mesh) = meshes.get_mut(&mesh3d.0) {
+            *mesh = wall_mesh(&heights, trace_depth(trace.impedance), len);
+        }
+    }
 }
 
 fn wall_mesh(heights: &[f32], depth: f32, len: f32) -> Mesh {
@@ -143,36 +256,56 @@ fn wall_mesh(heights: &[f32], depth: f32, len: f32) -> Mesh {
     let mut indices: Vec<u32> = Vec::new();
     let mut colors: Vec<[f32; 4]> = Vec::new();
 
-    let cell_length = len / (heights.len() as f32 - 1.0);
+    let cell_length = len / (heights.len().max(2) - 1) as f32;
 
     // TODO 1: for each cell, push its 4 points, in our order:
     //         front bottom, front top, back bottom, back top
     //         (front is z = +depth/2, back is z = -depth/2)
     for (i, h) in heights.iter().enumerate() {
-        let init = Vec3::ZERO.with_x(i as f32 * cell_length);
+        let calc_pos = |front: bool| -> [Vec3; 2] {
+            let init = Vec3::ZERO.with_x(i as f32 * cell_length);
+            let base = init.with_z(depth / if front { 2.0 } else { -2.0 });
+            let mut pos = [base, base.with_y(*h)];
 
-        let front = init.with_z(depth / 2.0);
-        positions.push(front);
-        positions.push(front.with_y(*h));
+            if *h < 0.0 {
+                pos.reverse();
+            }
+            pos
+        };
 
-        let back = init.with_z(-depth / 2.0);
-        positions.push(back);
-        positions.push(back.with_y(*h));
+        for p in calc_pos(true)
+            .into_iter()
+            .chain(calc_pos(false).into_iter())
+        {
+            positions.push(p);
+            colors.push(voltage_color(p.y, 1.5));
+        }
     }
 
     // TODO 2: for each gap between cells, push the indices of its
     //         6 triangles: 2 front, 2 back, 2 top
     for i in 0..(heights.len() - 1) {
         let offset = (i * 4) as u32;
-        let ind = [
-            4, 1, 0, // front 1
-            4, 5, 1, // front 2
-            2, 3, 6, // back 1
-            3, 7, 6, // back 2
-            1, 5, 3, // top 1
-            5, 7, 3, // top 2
+        let side_ind = [
+            [4, 1, 0], // front 1
+            [4, 5, 1], // front 2
         ];
-        for j in ind {
+        let upper_ind = [
+            [1, 5, 3], // top 1
+            [5, 7, 3], // top 2
+        ];
+        let it = side_ind
+            .into_iter()
+            .flat_map(|tri| {
+                tri.into_iter()
+                    .chain(tri.into_iter().rev().map(|ii| ii + 2))
+            })
+            .chain(upper_ind.into_iter().flat_map(|tri| {
+                tri.into_iter()
+                    .chain(tri.into_iter().rev().map(|ii| ii - 1))
+            }));
+
+        for j in it {
             indices.push(offset + j);
         }
     }
@@ -188,14 +321,6 @@ fn wall_mesh(heights: &[f32], depth: f32, len: f32) -> Mesh {
         }
     }
 
-    for h in heights {
-        let v = voltage_color(*h, 0.0, 3.0);
-        let min = voltage_color(0.0, 0.0, 3.0);
-        for i in 0..4 {
-            colors.push(if i % 2 == 0 { min } else { v });
-        }
-    }
-
     Mesh::new(
         PrimitiveTopology::TriangleList,
         RenderAssetUsages::default(),
@@ -207,11 +332,26 @@ fn wall_mesh(heights: &[f32], depth: f32, len: f32) -> Mesh {
     .with_computed_flat_normals()
 }
 
-fn voltage_color(v: f32, min: f32, max: f32) -> [f32; 4] {
+fn voltage_color(v: f32, max_abs: f32) -> [f32; 4] {
     let blue = LinearRgba::rgb(0.0, 0.0, 1.0);
     let red = LinearRgba::rgb(1.0, 0.0, 0.0);
+    let white = LinearRgba::WHITE;
 
-    let t = (v - min) / (max - min);
+    let end = if v > 0.0 { red } else { blue };
 
-    blue.mix(&red, t).to_f32_array()
+    let t = (v.abs() / max_abs).min(1.0);
+
+    white.mix(&end, t).to_f32_array()
+}
+
+fn trace_depth(impedance: f64) -> f32 {
+    0.5
+}
+
+fn pcb_to_world(coord: Coord) -> Vec3 {
+    Vec3 {
+        x: coord.0 as f32,
+        y: 0.0,
+        z: coord.1 as f32,
+    }
 }
