@@ -70,6 +70,10 @@ impl Plugin for PCBVisualisationPlugin {
                 animate_walls::<Running>.run_if(resource_exists::<PCB<Running>>),
             ),
         );
+        app.add_systems(
+            Update,
+            sync_transforms.run_if(resource_exists_and_changed::<PCB<Editable>>),
+        );
 
         app.add_systems(
             FixedUpdate,
