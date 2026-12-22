@@ -158,8 +158,8 @@ fn setup(
 }
 
 fn sync_transforms(
-    mut trace_query: Query<(&TraceRef, &Mesh3d, &mut Transform)>,
-    mut node_query: Query<(&NodeRef, &mut Transform)>,
+    mut trace_query: Query<(&TraceRef, &Mesh3d, &mut Transform), Without<NodeRef>>,
+    mut node_query: Query<(&NodeRef, &mut Transform), Without<TraceRef>>,
     pcb: Res<PCB<Editable>>,
     mut meshes: ResMut<Assets<Mesh>>,
 ) {
