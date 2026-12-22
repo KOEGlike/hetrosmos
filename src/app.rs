@@ -7,6 +7,9 @@ use bevy::{
 };
 use leptos::{leptos_dom::logging::console_log, prelude::*};
 use leptos_bevy_canvas::prelude::*;
+use petgraph::graph::EdgeIndex;
+
+use crate::simulation::{Editable, PCB, dist, test_board};
 
 #[component]
 pub fn App() -> impl IntoView {
@@ -49,14 +52,19 @@ struct PCBVisualisationPlugin;
 
 impl Plugin for PCBVisualisationPlugin {
     fn build(&self, app: &mut App) {
+        app.insert_resource(test_board());
         app.add_systems(Startup, setup);
     }
 }
+
+#[derive(Component)]
+struct TraceRef(EdgeIndex);
 
 fn setup(
     mut commands: Commands,
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
+    pcb: Res<PCB<Editable>>,
 ) {
     commands.spawn((
         Camera3d::default(),
@@ -69,32 +77,27 @@ fn setup(
             Vec3::Y,
         ),
     ));
-    let trace_mesh = meshes.add(wall_mesh(&[1.0, 3.0, 2.0, 0.5], 0.5, 3.0));
     let pad_mesh = meshes.add(Sphere::new(0.1));
-    let material = materials.add(Color::srgb(1.0, 0.0, 0.0));
-    spawn_trace(
-        &mut commands,
-        trace_mesh.clone(),
-        pad_mesh.clone(),
-        material.clone(),
-        Visibility::default(),
-        Vec3::ZERO,
-        Vec3::ZERO.with_x(3.0),
-    );
-    spawn_trace(
-        &mut commands,
-        trace_mesh,
-        pad_mesh,
-        material,
-        Visibility::Hidden,
-        Vec3::ZERO,
-        Vec3 {
-            x: 3.0,
-            y: 0.0,
-            z: 4.0,
-        },
-    );
-    commands.spawn((PointLight::default(), Transform::from_xyz(0.7, 0.7, 0.7)));
+    let material = materials.add(Color::WHITE);
+
+    let graph = pcb.get_graph();
+
+    for t in graph.edge_indices() {
+        let (trace, start, end) = match pcb.get_trace_and_endpoints(t) {
+            Some(l) => l,
+            None => continue,
+        };
+
+        let heights: Vec<f32> = trace.cell_voltages().map(|v| v as f32).collect();
+
+        let mesh = meshes.add(wall_mesh(
+            &heights,
+            0.5,
+            dist(start.coordinates, end.coordinates) as f32,
+        ));
+    }
+
+    commands.spawn((PointLight::default(), Transform::from_xyz(0.0, 6.0, 4.0)));
 }
 
 fn trace_transform(a: Vec3, b: Vec3) -> (Transform, f32) {
@@ -138,6 +141,7 @@ fn spawn_trace(
 fn wall_mesh(heights: &[f32], depth: f32, len: f32) -> Mesh {
     let mut positions: Vec<Vec3> = Vec::new();
     let mut indices: Vec<u32> = Vec::new();
+    let mut colors: Vec<[f32; 4]> = Vec::new();
 
     let cell_length = len / (heights.len() as f32 - 1.0);
 
@@ -184,11 +188,30 @@ fn wall_mesh(heights: &[f32], depth: f32, len: f32) -> Mesh {
         }
     }
 
+    for h in heights {
+        let v = voltage_color(*h, 0.0, 3.0);
+        let min = voltage_color(0.0, 0.0, 3.0);
+        for i in 0..4 {
+            colors.push(if i % 2 == 0 { min } else { v });
+        }
+    }
+
     Mesh::new(
         PrimitiveTopology::TriangleList,
         RenderAssetUsages::default(),
     )
     .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, positions)
     .with_inserted_indices(Indices::U32(indices))
-    .with_computed_normals()
+    .with_inserted_attribute(Mesh::ATTRIBUTE_COLOR, colors)
+    .with_duplicated_vertices()
+    .with_computed_flat_normals()
+}
+
+fn voltage_color(v: f32, min: f32, max: f32) -> [f32; 4] {
+    let blue = LinearRgba::rgb(0.0, 0.0, 1.0);
+    let red = LinearRgba::rgb(1.0, 0.0, 0.0);
+
+    let t = (v - min) / (max - min);
+
+    blue.mix(&red, t).to_f32_array()
 }

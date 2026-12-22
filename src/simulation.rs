@@ -10,6 +10,7 @@ use petgraph::{
 
 pub type Coord = (f64, f64);
 
+#[derive(bevy::prelude::Resource)]
 pub struct PCB<S: SimulationState> {
     dt_s: f64,
     t_s: f64,
@@ -46,15 +47,25 @@ impl<S: SimulationState> PCB<S> {
 
         let b_coord = get_coord(b)?;
 
-        Some(Self::dist(a_coord, b_coord))
+        Some(dist(a_coord, b_coord))
     }
 
     pub fn get_graph(&self) -> &StableGraph<Node, Trace, Directed> {
         &self.graph
     }
 
-    pub fn dist(a: Coord, b: Coord) -> f64 {
-        ((a.0 - b.0).powi(2) + (a.1 - b.1).powi(2)).sqrt()
+    pub fn get_trace_and_endpoints(
+        &self,
+        trace_index: EdgeIndex,
+    ) -> Option<(&Trace, &Node, &Node)> {
+        let trace = self.graph.edge_weight(trace_index)?;
+
+        let (start, end) = self.graph.edge_endpoints(trace_index)?;
+        let (start, end) = (self.graph.node_weight(start), self.graph.node_weight(end));
+
+        let (start, end) = start.zip(end)?;
+
+        Some((trace, start, end))
     }
 
     fn get_all_node_edge_indices(&self, node_index: NodeIndex) -> Vec<EdgeIndex> {
@@ -421,7 +432,45 @@ pub struct Trace {
 }
 
 impl Trace {
+    pub fn new(r_per_m: f64, impedance: f64, velocity_m_per_s: f64) -> Self {
+        Trace {
+            r_per_m,
+            impedance,
+            velocity_m_per_s,
+            fwd: VecDeque::new(),
+            bwd: VecDeque::new(),
+            fwd_next: VecDeque::new(),
+            bwd_next: VecDeque::new(),
+            nr_of_cells: 0,
+        }
+    }
+
     pub fn is_valid(&self) -> bool {
         self.velocity_m_per_s > 0.0 && self.impedance > 0.0 && self.r_per_m >= 0.0
     }
+
+    pub fn cell_voltages(&self) -> impl Iterator<Item = f64> {
+        self.fwd.iter().zip(&self.bwd).map(|(f, b)| f + b)
+    }
+}
+
+pub fn test_board() -> PCB<Editable> {
+    let mut pcb = PCB::new(5e-10, 0.0016);
+    let source = Element::Source {
+        voltage: 3.0,
+        voltage_ramp: SourceWaveform::Step { rise_s: 0.0 },
+        r: 50.0,
+    };
+    let a = pcb.add_element((0.0, 0.0), source);
+    let b = pcb.add_element((3.0, 0.0), Element::RToGND(50.0));
+    let c = pcb.add_element((3.0, 4.0), Element::RToGND(50.0));
+    pcb.add_trace(a, NodeIndexOrNode::Index(b), Trace::new(0.0, 50.0, 1.5e8))
+        .unwrap();
+    pcb.add_trace(a, NodeIndexOrNode::Index(c), Trace::new(0.0, 50.0, 1.5e8))
+        .unwrap();
+    pcb
+}
+
+pub fn dist(a: Coord, b: Coord) -> f64 {
+    ((a.0 - b.0).powi(2) + (a.1 - b.1).powi(2)).sqrt()
 }
