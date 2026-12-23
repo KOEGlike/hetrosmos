@@ -1,5 +1,7 @@
 use crate::camera_input::CustomInputPlugin;
-use crate::simulation::{Coord, Editable, PCB, Running, SimulationState, dist, test_board};
+use crate::simulation::{
+    Coord, Editable, Element, PCB, Running, SimulationState, dist, test_board,
+};
 use bevy::ecs::entity;
 use bevy::input::common_conditions::{input_just_pressed, input_pressed};
 use bevy::picking::hover::HoverMap;
@@ -12,6 +14,7 @@ use bevy::{
     prelude::{With as QueryWith, *},
     window::WindowResolution,
 };
+use leptos::either::EitherOf9Future::E;
 use leptos::reactive::traits::Update;
 use leptos::{leptos_dom::logging::console_log, prelude::*};
 use leptos_bevy_canvas::prelude::*;
@@ -140,7 +143,8 @@ impl Plugin for PCBVisualisationPlugin {
             (
                 toggle_status.run_if(input_just_pressed(KeyCode::Space)),
                 apply_status.run_if(resource_changed::<SimStatus>),
-                (sync_transforms, sync_board).run_if(resource_exists_and_changed::<PCB<Editable>>),
+                (sync_transforms, sync_board, sync_node_material)
+                    .run_if(resource_exists_and_changed::<PCB<Editable>>),
             )
                 .chain(),
         );
@@ -186,11 +190,17 @@ struct Board;
 #[derive(Debug, Clone, Copy, Component)]
 struct Selected;
 
+/// The material a part has when it's neither hovered nor selected.
+#[derive(Debug, Clone, Component)]
+struct BaseMaterial(Handle<StandardMaterial>);
+
 #[derive(Debug, Clone, Resource)]
 struct BoardMaterials {
     pub white: Handle<StandardMaterial>,
     pub hovered: Handle<StandardMaterial>,
     pub selected: Handle<StandardMaterial>,
+    pub electrical_source: Handle<StandardMaterial>,
+    pub resistor: Handle<StandardMaterial>,
 }
 
 /// Space between the outermost nodes and the board edge. Must be larger than `BOARD_CORNER_RADIUS`.
@@ -316,6 +326,8 @@ fn setup(
         white: white_material,
         hovered: materials.add(HOVERED_COLOR),
         selected: materials.add(SELECTED_COLOR),
+        electrical_source: materials.add(Color::srgb(1.0, 0.0, 0.0)),
+        resistor: materials.add(Color::srgb(0.0, 0.0, 0.0)),
     });
 
     commands.spawn((PointLight::default(), Transform::from_xyz(0.0, 6.0, 4.0)));
@@ -450,6 +462,7 @@ fn spawn_trace(
     let t = trace_transform(a, b)?;
     commands.spawn((
         Mesh3d(mesh),
+        BaseMaterial(material.clone()),
         MeshMaterial3d(material),
         TraceRef(trace_index),
         Hovered::default(),
@@ -469,6 +482,7 @@ fn spawn_node(
 ) {
     commands.spawn((
         Mesh3d(mesh),
+        BaseMaterial(material.clone()),
         MeshMaterial3d(material),
         Transform::from_translation(pos),
         NodeRef(node_index),
@@ -652,25 +666,27 @@ fn drag_node(
     pcb.update_node(node_index, |n| n.coordinates = world_to_pcb(point));
 }
 
-/// Picks the material of every trace and node. Being selected wins over being hovered.
+/// Picks the material of every trace and node. Hovered wins over selected, and
+/// otherwise the part gets its own `BaseMaterial`.
 fn update_part_materials(
     mut parts: Query<
         (
             &Hovered,
             Has<Selected>,
+            &BaseMaterial,
             &mut MeshMaterial3d<StandardMaterial>,
         ),
         Or<(QueryWith<TraceRef>, QueryWith<NodeRef>)>,
     >,
     materials: Res<BoardMaterials>,
 ) {
-    for (hovered, is_selected, mut material) in &mut parts {
+    for (hovered, is_selected, base, mut material) in &mut parts {
         let wanted = if hovered.get() {
             &materials.hovered
         } else if is_selected {
             &materials.selected
         } else {
-            &materials.white
+            &base.0
         };
 
         if material.0 != *wanted {
@@ -714,6 +730,28 @@ fn remove_all_selection(
 
     for entity in parts {
         commands.entity(entity).remove::<Selected>();
+    }
+}
+
+fn sync_node_material(
+    mut parts: Query<(&NodeRef, &mut BaseMaterial)>,
+    pcb: Res<PCB<Editable>>,
+    materials: Res<BoardMaterials>,
+) {
+    for (node_ref, mut base) in &mut parts {
+        let node_index = node_ref.0;
+
+        let Some(node) = pcb.get_graph().node_weight(node_index) else {
+            continue;
+        };
+
+        let mat = match node.element {
+            Some(Element::RToGND(_)) => &materials.resistor,
+            Some(Element::Source { .. }) => &materials.electrical_source,
+            None => &materials.white,
+        };
+
+        base.0 = mat.clone();
     }
 }
 
