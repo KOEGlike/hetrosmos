@@ -1,4 +1,4 @@
-use std::{collections::VecDeque, f64::consts::PI, marker::PhantomData};
+use std::{collections::VecDeque, f64::consts::PI, marker::PhantomData, ops::Deref, sync::Arc};
 
 use petgraph::{
     Directed,
@@ -23,9 +23,47 @@ pub struct PCB<S: SimulationState> {
 pub trait SimulationState: Send + Sync + 'static {}
 pub enum Running {}
 pub enum Editable {}
+/// A copy that can be looked at, but neither stepped nor edited.
+pub enum ReadOnly {}
 
 impl SimulationState for Running {}
 impl SimulationState for Editable {}
+impl SimulationState for ReadOnly {}
+
+/// An edit to the PCB, sent from Leptos to Bevy.
+#[derive(bevy::prelude::Message, Debug, Clone)]
+pub enum PcbEdit {
+    AddTrace {
+        a: NodeIndex,
+        b: NodeIndex,
+    },
+    RemoveTrace {
+        trace_index: EdgeIndex,
+    },
+    RemoveNode {
+        node_index: NodeIndex,
+    },
+    UpdateTrace {
+        trace_index: EdgeIndex,
+        trace: Trace,
+    },
+    UpdateNode {
+        node_index: NodeIndex,
+        node: Node,
+    },
+}
+
+/// The PCB as it was after the last edit, sent from Bevy to Leptos. Cheap to clone.
+#[derive(bevy::prelude::Message, Clone)]
+pub struct PcbSnapshot(Arc<PCB<ReadOnly>>);
+
+impl Deref for PcbSnapshot {
+    type Target = PCB<ReadOnly>;
+
+    fn deref(&self) -> &Self::Target {
+        &self.0
+    }
+}
 
 impl<S: SimulationState> PCB<S> {
     pub fn trace_len(&self, trace: EdgeIndex) -> Option<f64> {
@@ -48,6 +86,16 @@ impl<S: SimulationState> PCB<S> {
         let b_coord = get_coord(b)?;
 
         Some(dist(a_coord, b_coord))
+    }
+
+    pub fn snapshot(&self) -> PcbSnapshot {
+        PcbSnapshot(Arc::new(PCB {
+            dt_s: self.dt_s,
+            t_s: self.t_s,
+            pcb_thickness: self.pcb_thickness,
+            graph: self.graph.clone(),
+            marker: PhantomData,
+        }))
     }
 
     pub fn get_graph(&self) -> &StableGraph<Node, Trace, Directed> {
@@ -210,6 +258,24 @@ impl PCB<Editable> {
             pcb_thickness,
             graph: StableGraph::new(),
             marker: PhantomData,
+        }
+    }
+
+    /// Returns `None` if the edit isn't possible, for example because the index doesn't exist.
+    pub fn apply(&mut self, edit: PcbEdit) -> Option<()> {
+        match edit {
+            PcbEdit::AddTrace { a, b } => self
+                .add_trace(a, NodeIndexOrNode::Index(b), Trace::default())
+                .map(|_| ()),
+            PcbEdit::RemoveTrace { trace_index } => self.remove_trace(trace_index).map(|_| ()),
+            PcbEdit::RemoveNode { node_index } => self.delete_node(node_index).map(|_| ()),
+            // Only the properties: the waves and the number of cells belong to the simulation.
+            PcbEdit::UpdateTrace { trace_index, trace } => self.update_trace(trace_index, |t| {
+                t.r_per_m = trace.r_per_m;
+                t.impedance = trace.impedance;
+                t.velocity_m_per_s = trace.velocity_m_per_s;
+            }),
+            PcbEdit::UpdateNode { node_index, node } => self.update_node(node_index, |n| *n = node),
         }
     }
 
@@ -447,6 +513,12 @@ pub struct Trace {
     pub(super) fwd_next: VecDeque<f64>,
     pub(super) bwd_next: VecDeque<f64>,
     pub(super) nr_of_cells: usize,
+}
+
+impl Default for Trace {
+    fn default() -> Self {
+        Trace::new(5.0, 50.0, 1.5e8)
+    }
 }
 
 impl Trace {

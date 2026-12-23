@@ -1,6 +1,6 @@
 use crate::camera_input::CustomInputPlugin;
 use crate::simulation::{
-    Coord, Editable, Element, PCB, Running, SimulationState, dist, test_board,
+    Coord, Editable, Element, PCB, PcbEdit, PcbSnapshot, Running, SimulationState, dist, test_board,
 };
 use bevy::ecs::entity;
 use bevy::input::common_conditions::{input_just_pressed, input_pressed};
@@ -20,19 +20,20 @@ use leptos::{leptos_dom::logging::console_log, prelude::*};
 use leptos_bevy_canvas::prelude::*;
 use petgraph::graph::{EdgeIndex, NodeIndex};
 use petgraph::visit::IntoNodeReferences;
+use std::collections::HashSet;
 
 #[derive(Debug, Clone, Resource)]
 struct SimStatus {
     pub running: bool,
 }
 
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, PartialEq)]
 enum TraceOrNode {
     Trace(EdgeIndex),
     Node(NodeIndex),
 }
 
-#[derive(Debug, Clone, Resource)]
+#[derive(Debug, Clone, PartialEq, Resource)]
 struct SelectedElements {
     pub traces: Vec<EdgeIndex>,
     pub nodes: Vec<NodeIndex>,
@@ -48,9 +49,21 @@ pub fn App() -> impl IntoView {
         nodes: Vec::new(),
         hovered: None,
     });
+
+    // Leptos asks for changes with `edits`, and Bevy answers with a new read-only `pcb`.
+    let (edits, edit_receiver) = message_l2b::<PcbEdit>();
+    let (pcb, snapshot_sender) = message_b2l::<PcbSnapshot>();
+    // `Callback` and `Signal` are `Copy`, so any number of closures can use them.
+    let pcb = Signal::derive(move || pcb.get());
+    let edit_pcb = Callback::new(move |edit: PcbEdit| {
+        edits.send(edit).expect("the Bevy app is running");
+    });
+
     view! {
         <div class="h-screen w-screen">
-            <BevyCanvas init=move || { init_bevy_app(status_duplex, selected_duplex) } />
+            <BevyCanvas init=move || {
+                init_bevy_app(status_duplex, selected_duplex, edit_receiver, snapshot_sender)
+            } />
         </div>
         <div class="absolute top-0 left-0 h-screen w-96 p-4">
             <div class="border-kicad-red bg-kicad-schematic h-full w-fill border-2 border-solid p-4">
@@ -61,12 +74,31 @@ pub fn App() -> impl IntoView {
                 "Selected traces:"
                 <ul>
                     {move || {
-                        selected
+                        let pcb = pcb.get()?;
+                        let items = selected
                             .get()
                             .traces
                             .into_iter()
-                            .map(|t| view! { <li>{format!("{:#?}", t)}</li> })
-                            .collect_view()
+                            .filter_map(|trace_index| {
+                                let trace = pcb.get_graph().edge_weight(trace_index)?;
+                                let len = pcb.trace_len(trace_index)?;
+                                Some(
+                                    view! {
+                                        <li>
+                                            {format!(
+                                                "Trace {}: {} Ω, {len:.2} m ",
+                                                trace_index.index(),
+                                                trace.impedance,
+                                            )}
+                                            <button on:click=move |_| edit_pcb.run(PcbEdit::RemoveTrace {
+                                                trace_index,
+                                            })>"Remove"</button>
+                                        </li>
+                                    },
+                                )
+                            })
+                            .collect_view();
+                        Some(items)
                     }}
                 </ul>
                 <br />
@@ -77,10 +109,30 @@ pub fn App() -> impl IntoView {
                             .get()
                             .nodes
                             .into_iter()
-                            .map(|t| view! { <li>{format!("{:#?}", t)}</li> })
+                            .map(|node_index| {
+                                view! {
+                                    <li>
+                                        {format!("Node {} ", node_index.index())}
+                                        <button on:click=move |_| edit_pcb.run(PcbEdit::RemoveNode {
+                                            node_index,
+                                        })>"Remove"</button>
+                                    </li>
+                                }
+                            })
                             .collect_view()
                     }}
                 </ul>
+                {move || {
+                    let [a, b] = selected.get().nodes[..] else { return None };
+                    Some(
+                        view! {
+                            <button on:click=move |_| edit_pcb.run(PcbEdit::AddTrace {
+                                a,
+                                b,
+                            })>"Connect the two nodes"</button>
+                        },
+                    )
+                }}
             </div>
         </div>
 
@@ -90,6 +142,8 @@ pub fn App() -> impl IntoView {
 fn init_bevy_app(
     status_duplex: BevyMessageDuplex<SimStatus>,
     selected_duplex: BevyMessageDuplex<SelectedElements>,
+    edit_receiver: BevyMessageReceiver<PcbEdit>,
+    snapshot_sender: BevyMessageSender<PcbSnapshot>,
 ) -> App {
     let mut app = App::new();
 
@@ -114,6 +168,8 @@ fn init_bevy_app(
     ))
     .sync_leptos_signal_with_resource(status_duplex)
     .sync_leptos_signal_with_resource(selected_duplex)
+    .import_message_from_leptos(edit_receiver)
+    .export_message_to_leptos(snapshot_sender)
     .add_plugins(PCBVisualisationPlugin);
 
     app
@@ -142,9 +198,16 @@ impl Plugin for PCBVisualisationPlugin {
             Update,
             (
                 toggle_status.run_if(input_just_pressed(KeyCode::Space)),
-                apply_status.run_if(resource_changed::<SimStatus>),
-                (sync_transforms, sync_board, sync_node_material)
+                // Leaves the PCB editable, so that the systems below see the change.
+                apply_pcb_edits.run_if(on_message::<PcbEdit>),
+                (
+                    sync_parts,
+                    (sync_transforms, sync_board, sync_node_material, publish_pcb),
+                )
+                    .chain()
                     .run_if(resource_exists_and_changed::<PCB<Editable>>),
+                // Last, so that a running simulation continues after an edit.
+                apply_status.run_if(status_out_of_date),
             )
                 .chain(),
         );
@@ -203,6 +266,10 @@ struct BoardMaterials {
     pub resistor: Handle<StandardMaterial>,
 }
 
+/// The mesh that all nodes share.
+#[derive(Debug, Clone, Resource)]
+struct PadMesh(Handle<Mesh>);
+
 /// Space between the outermost nodes and the board edge. Must be larger than `BOARD_CORNER_RADIUS`.
 const BOARD_MARGIN: f32 = 1.0;
 const BOARD_CORNER_RADIUS: f32 = 0.5;
@@ -211,6 +278,34 @@ const PAD_EXTRA_HEIGHT: f32 = 0.3;
 
 const HOVERED_COLOR: Color = Color::srgb_u8(77, 190, 250);
 const SELECTED_COLOR: Color = Color::srgb_u8(255, 248, 122);
+
+/// Applies the edits from Leptos. If the simulation is running, this stops it, and
+/// `apply_status` starts it again at the end of the same frame.
+fn apply_pcb_edits(world: &mut World) {
+    let edits: Vec<_> = world.resource_mut::<Messages<PcbEdit>>().drain().collect();
+
+    if let Some(pcb) = world.remove_resource::<PCB<Running>>() {
+        world.insert_resource(pcb.edit());
+    }
+    let Some(mut pcb) = world.get_resource_mut::<PCB<Editable>>() else {
+        return;
+    };
+
+    for edit in edits {
+        if pcb.apply(edit.clone()).is_none() {
+            warn!("could not apply {edit:?}");
+        }
+    }
+}
+
+/// Sends Leptos a read-only copy of the PCB.
+fn publish_pcb(pcb: Res<PCB<Editable>>, mut snapshots: MessageWriter<PcbSnapshot>) {
+    snapshots.write(pcb.snapshot());
+}
+
+fn status_out_of_date(status: Res<SimStatus>, running: Option<Res<PCB<Running>>>) -> bool {
+    status.running != running.is_some()
+}
 
 fn apply_status(world: &mut World) {
     let Some(state) = world.get_resource::<SimStatus>() else {
@@ -261,50 +356,11 @@ fn setup(
         ),
     ));
 
-    let white_material = materials.add(Color::WHITE);
-
-    let graph = pcb.get_graph();
-
-    for t in graph.edge_indices() {
-        let (trace, start, end) = match pcb.get_trace_and_endpoints(t) {
-            Some(l) => l,
-            None => continue,
-        };
-
-        let heights: Vec<f32> = trace.cell_voltages().map(|v| v as f32).collect();
-
-        let mesh = meshes.add(wall_mesh(
-            &heights,
-            trace_depth(trace.impedance),
-            dist(start.coordinates, end.coordinates) as f32,
-            pcb.pcb_thickness as f32,
-        ));
-
-        spawn_trace(
-            &mut commands,
-            mesh,
-            white_material.clone(),
-            t,
-            pcb_to_world(start.coordinates),
-            pcb_to_world(end.coordinates),
-            Visibility::default(),
-        );
-    }
-
-    let pad_mesh = meshes.add(Cylinder::new(
+    // `sync_parts` spawns the traces and nodes.
+    commands.insert_resource(PadMesh(meshes.add(Cylinder::new(
         0.75 / 2.0,
         PAD_EXTRA_HEIGHT + pcb.pcb_thickness as f32,
-    ));
-    for (node_index, node) in graph.node_references() {
-        spawn_node(
-            &mut commands,
-            pad_mesh.clone(),
-            white_material.clone(),
-            node_index,
-            pcb_to_world(node.coordinates),
-            Visibility::default(),
-        );
-    }
+    ))));
 
     // `sync_board` gives it its real shape, on the first frame and after every edit.
     commands.spawn((
@@ -323,7 +379,7 @@ fn setup(
     ));
 
     commands.insert_resource(BoardMaterials {
-        white: white_material,
+        white: materials.add(Color::WHITE),
         hovered: materials.add(HOVERED_COLOR),
         selected: materials.add(SELECTED_COLOR),
         electrical_source: materials.add(Color::srgb(1.0, 0.0, 0.0)),
@@ -331,6 +387,75 @@ fn setup(
     });
 
     commands.spawn((PointLight::default(), Transform::from_xyz(0.0, 6.0, 4.0)));
+}
+
+/// Spawns an entity for every new trace and node in the PCB, and despawns the removed ones.
+fn sync_parts(
+    traces: Query<(Entity, &TraceRef)>,
+    nodes: Query<(Entity, &NodeRef)>,
+    pcb: Res<PCB<Editable>>,
+    pad_mesh: Res<PadMesh>,
+    materials: Res<BoardMaterials>,
+    mut meshes: ResMut<Assets<Mesh>>,
+    mut commands: Commands,
+) {
+    let graph = pcb.get_graph();
+
+    for (entity, trace) in &traces {
+        if graph.edge_weight(trace.0).is_none() {
+            commands.entity(entity).despawn();
+        }
+    }
+    for (entity, node) in &nodes {
+        if graph.node_weight(node.0).is_none() {
+            commands.entity(entity).despawn();
+        }
+    }
+
+    let existing_traces: HashSet<_> = traces.iter().map(|(_, t)| t.0).collect();
+    for t in graph.edge_indices() {
+        if existing_traces.contains(&t) {
+            continue;
+        }
+        let Some((trace, start, end)) = pcb.get_trace_and_endpoints(t) else {
+            continue;
+        };
+
+        let heights: Vec<f32> = trace.cell_voltages().map(|v| v as f32).collect();
+
+        let mesh = meshes.add(wall_mesh(
+            &heights,
+            trace_depth(trace.impedance),
+            dist(start.coordinates, end.coordinates) as f32,
+            pcb.pcb_thickness as f32,
+        ));
+
+        spawn_trace(
+            &mut commands,
+            mesh,
+            materials.white.clone(),
+            t,
+            pcb_to_world(start.coordinates),
+            pcb_to_world(end.coordinates),
+            Visibility::default(),
+        );
+    }
+
+    let existing_nodes: HashSet<_> = nodes.iter().map(|(_, n)| n.0).collect();
+    for (node_index, node) in graph.node_references() {
+        if existing_nodes.contains(&node_index) {
+            continue;
+        }
+
+        spawn_node(
+            &mut commands,
+            pad_mesh.0.clone(),
+            materials.white.clone(),
+            node_index,
+            pcb_to_world(node.coordinates),
+            Visibility::default(),
+        );
+    }
 }
 
 /// Fits the board around all nodes.
@@ -536,11 +661,12 @@ fn wall_mesh(heights: &[f32], depth: f32, len: f32, pcb_thickness: f32) -> Mesh 
 
             let mut pos = [base.with_y(-base.y), base];
 
+            // The bottom point must stay first, or the triangles would face inwards.
             if *h < 0.0 {
-                pos.reverse();
+                pos[0].y += *h;
+            } else {
+                pos[1].y += *h;
             }
-
-            pos[1].y = pos[1].y + *h;
 
             pos
         };
@@ -783,7 +909,11 @@ fn report_elements(
         }
     }
 
-    elements.hovered = hovered;
-    elements.nodes = selected_nodes;
-    elements.traces = selected_traces;
+    // Only counts as a change if something is different. Otherwise the sidebar would be rebuilt
+    // on every frame, and its buttons couldn't be clicked.
+    elements.set_if_neq(SelectedElements {
+        traces: selected_traces,
+        nodes: selected_nodes,
+        hovered,
+    });
 }
