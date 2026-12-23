@@ -9,22 +9,36 @@ use bevy::{
     prelude::{With as QueryWith, *},
     window::WindowResolution,
 };
+use leptos::reactive::traits::Update;
 use leptos::{leptos_dom::logging::console_log, prelude::*};
 use leptos_bevy_canvas::prelude::*;
 use petgraph::graph::{EdgeIndex, NodeIndex};
 use petgraph::visit::IntoNodeReferences;
 
+#[derive(Debug, Clone, Copy, Resource)]
+struct SimStatus {
+    pub running: bool,
+}
+
 #[component]
 pub fn App() -> impl IntoView {
+    let (status, duplex) = signal_synced(SimStatus { running: false });
     view! {
         <div class="h-screen w-screen">
-            <BevyCanvas init=move || { init_bevy_app() } />
+            <BevyCanvas init=move || { init_bevy_app(duplex) } />
+        </div>
+        <div class="absolute top-0 left-0 h-screen w-96 p-4">
+            <div class="border-kicad-red bg-kicad-schematic h-full w-fill border-2 border-solid p-4">
+                <button on:click=move |_| {
+                    status.update(|s| s.running = !s.running);
+                }>{move || if status.get().running { "Pause" } else { "Play" }}</button>
+            </div>
         </div>
 
     }
 }
 
-fn init_bevy_app() -> App {
+fn init_bevy_app(duplex: BevyMessageDuplex<SimStatus>) -> App {
     let mut app = App::new();
 
     app.add_plugins((
@@ -46,6 +60,7 @@ fn init_bevy_app() -> App {
         MeshPickingPlugin,
         // bevy_inspector_egui::quick::WorldInspectorPlugin::new(),
     ))
+    .sync_leptos_signal_with_resource(duplex)
     .add_plugins(PCBVisualisationPlugin);
 
     app
@@ -64,11 +79,6 @@ impl Plugin for PCBVisualisationPlugin {
             Update,
             animate_walls::<Running>.run_if(resource_exists::<PCB<Running>>),
         );
-        app.add_systems(
-            Update,
-            (sync_transforms, sync_board)
-                .run_if(resource_exists_and_changed::<PCB<Editable>>),
-        );
 
         app.add_systems(
             FixedUpdate,
@@ -77,12 +87,23 @@ impl Plugin for PCBVisualisationPlugin {
 
         app.add_systems(
             Update,
-            toggle_simulation.run_if(input_just_pressed(KeyCode::Space)),
+            (
+                toggle_status.run_if(input_just_pressed(KeyCode::Space)),
+                apply_status.run_if(resource_changed::<SimStatus>),
+                (sync_transforms, sync_board).run_if(resource_exists_and_changed::<PCB<Editable>>),
+            )
+                .chain(),
         );
 
         app.add_observer(lock_camera);
         app.add_observer(unlock_camera);
         app.add_observer(drag_node);
+
+        app.insert_resource(ClearColor(Color::srgb_u8(245, 245, 239)));
+        app.insert_resource(GlobalAmbientLight {
+            brightness: 500.0,
+            ..default()
+        });
     }
 }
 
@@ -101,16 +122,37 @@ const BOARD_CORNER_RADIUS: f32 = 0.5;
 /// How much taller a pad is than the board, split over both sides.
 const PAD_EXTRA_HEIGHT: f32 = 0.3;
 
-fn toggle_simulation(world: &mut World) {
-    if let Some(pcb) = world.remove_resource::<PCB<Editable>>() {
-        world.insert_resource(pcb.simulate());
-        return;
-    }
+const SELECTED_COLOR: Color = Color::srgb_u8(255, 248, 122);
+const HOVER_COLOR: Color = Color::srgb_u8(77, 190, 250);
 
-    if let Some(pcb) = world.remove_resource::<PCB<Running>>() {
-        world.insert_resource(pcb.edit());
+fn apply_status(world: &mut World) {
+    let Some(state) = world.get_resource::<SimStatus>() else {
         return;
-    }
+    };
+
+    match (
+        state.running,
+        world.remove_resource::<PCB<Editable>>(),
+        world.remove_resource::<PCB<Running>>(),
+    ) {
+        (true, Some(pcb), None) => {
+            world.insert_resource(pcb.simulate());
+        }
+        (false, None, Some(pcb)) => {
+            world.insert_resource(pcb.edit());
+        }
+        (_, Some(pcb), _) => {
+            world.insert_resource(pcb);
+        }
+        (_, _, Some(pcb)) => {
+            world.insert_resource(pcb);
+        }
+        _ => {}
+    };
+}
+
+fn toggle_status(mut state: ResMut<SimStatus>) {
+    state.running = !state.running;
 }
 
 fn setup(
@@ -162,7 +204,10 @@ fn setup(
         );
     }
 
-    let pad_mesh = meshes.add(Cylinder::new(0.75 / 2.0, PAD_EXTRA_HEIGHT + pcb.pcb_thickness as f32));
+    let pad_mesh = meshes.add(Cylinder::new(
+        0.75 / 2.0,
+        PAD_EXTRA_HEIGHT + pcb.pcb_thickness as f32,
+    ));
     for (node_index, node) in graph.node_references() {
         spawn_node(
             &mut commands,
@@ -182,7 +227,8 @@ fn setup(
             pcb.pcb_thickness as f32,
         ))),
         MeshMaterial3d(materials.add(StandardMaterial {
-            base_color: Color::srgb(0.02, 0.3, 0.12),
+            base_color: Color::srgba(0.533, 0.91, 0.56, 0.8),
+            alpha_mode: AlphaMode::Blend,
             perceptual_roughness: 0.6,
             ..default()
         })),
@@ -220,7 +266,7 @@ fn sync_board(
 
 /// A flat box with rounded corners, centered on the origin.
 fn board_mesh(size: Vec2, thickness: f32) -> Mesh {
-    const STEPS: usize = 8; // points per corner
+    const STEPS: usize = 16; // points per corner
     let half = size / 2.0 - Vec2::splat(BOARD_CORNER_RADIUS);
     let corners = [
         Vec2::new(1.0, 1.0),
@@ -385,19 +431,18 @@ fn wall_mesh(heights: &[f32], depth: f32, len: f32, pcb_thickness: f32) -> Mesh 
     for (i, h) in heights.iter().enumerate() {
         let calc_pos = |front: bool| -> [Vec3; 2] {
             let init = Vec3::ZERO.with_x(i as f32 * cell_length);
-            let base = init.with_z(depth / if front { 2.0 } else { -2.0 });
+            let base = init
+                .with_z(depth / if front { 2.0 } else { -2.0 })
+                .with_y(pcb_thickness / 2.0 + 0.1);
 
-            let y = if *h < 0.0 {
-                *h - pcb_thickness / 2.0 - 0.1
-            } else {
-                *h + pcb_thickness / 2.0 + 0.1
-            };
-
-            let mut pos = [base, base.with_y(y)];
+            let mut pos = [base.with_y(-base.y), base];
 
             if *h < 0.0 {
                 pos.reverse();
             }
+
+            pos[1].y = pos[1].y + *h;
+
             pos
         };
 
