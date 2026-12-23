@@ -1,11 +1,14 @@
 use crate::camera_input::CustomInputPlugin;
 use crate::simulation::{Coord, Editable, PCB, Running, SimulationState, dist, test_board};
-use bevy::ecs::relationship::RelationshipSourceCollection;
-use bevy::input::common_conditions::input_just_pressed;
+use bevy::ecs::entity;
+use bevy::input::common_conditions::{input_just_pressed, input_pressed};
+use bevy::picking::hover::HoverMap;
+use bevy::picking::pointer::PointerId;
 use bevy::{
     asset::{AssetMetaCheck, RenderAssetUsages},
     camera_controller::pan_orbit_camera::prelude::*,
     mesh::{Indices, PrimitiveTopology},
+    picking::hover::Hovered,
     prelude::{With as QueryWith, *},
     window::WindowResolution,
 };
@@ -15,30 +18,76 @@ use leptos_bevy_canvas::prelude::*;
 use petgraph::graph::{EdgeIndex, NodeIndex};
 use petgraph::visit::IntoNodeReferences;
 
-#[derive(Debug, Clone, Copy, Resource)]
+#[derive(Debug, Clone, Resource)]
 struct SimStatus {
     pub running: bool,
 }
 
+#[derive(Debug, Clone, Copy)]
+enum TraceOrNode {
+    Trace(EdgeIndex),
+    Node(NodeIndex),
+}
+
+#[derive(Debug, Clone, Resource)]
+struct SelectedElements {
+    pub traces: Vec<EdgeIndex>,
+    pub nodes: Vec<NodeIndex>,
+    pub hovered: Option<TraceOrNode>,
+}
+
 #[component]
 pub fn App() -> impl IntoView {
-    let (status, duplex) = signal_synced(SimStatus { running: false });
+    let (status, status_duplex) = signal_synced(SimStatus { running: false });
+
+    let (selected, selected_duplex) = signal_synced(SelectedElements {
+        traces: Vec::new(),
+        nodes: Vec::new(),
+        hovered: None,
+    });
     view! {
         <div class="h-screen w-screen">
-            <BevyCanvas init=move || { init_bevy_app(duplex) } />
+            <BevyCanvas init=move || { init_bevy_app(status_duplex, selected_duplex) } />
         </div>
         <div class="absolute top-0 left-0 h-screen w-96 p-4">
             <div class="border-kicad-red bg-kicad-schematic h-full w-fill border-2 border-solid p-4">
                 <button on:click=move |_| {
                     status.update(|s| s.running = !s.running);
                 }>{move || if status.get().running { "Pause" } else { "Play" }}</button>
+                <br />
+                "Selected traces:"
+                <ul>
+                    {move || {
+                        selected
+                            .get()
+                            .traces
+                            .into_iter()
+                            .map(|t| view! { <li>{format!("{:#?}", t)}</li> })
+                            .collect_view()
+                    }}
+                </ul>
+                <br />
+                "Selected nodes:"
+                <ul>
+                    {move || {
+                        selected
+                            .get()
+                            .nodes
+                            .into_iter()
+                            .map(|t| view! { <li>{format!("{:#?}", t)}</li> })
+                            .collect_view()
+                    }}
+                </ul>
             </div>
         </div>
 
     }
 }
 
-fn init_bevy_app(duplex: BevyMessageDuplex<SimStatus>) -> App {
+fn init_bevy_app(
+    status_duplex: BevyMessageDuplex<SimStatus>,
+    selected_duplex: BevyMessageDuplex<SelectedElements>,
+) -> App {
     let mut app = App::new();
 
     app.add_plugins((
@@ -60,7 +109,8 @@ fn init_bevy_app(duplex: BevyMessageDuplex<SimStatus>) -> App {
         MeshPickingPlugin,
         // bevy_inspector_egui::quick::WorldInspectorPlugin::new(),
     ))
-    .sync_leptos_signal_with_resource(duplex)
+    .sync_leptos_signal_with_resource(status_duplex)
+    .sync_leptos_signal_with_resource(selected_duplex)
     .add_plugins(PCBVisualisationPlugin);
 
     app
@@ -95,6 +145,23 @@ impl Plugin for PCBVisualisationPlugin {
                 .chain(),
         );
 
+        app.add_systems(Update, update_part_materials);
+
+        app.add_systems(
+            Update,
+            toggle_select.run_if(
+                input_pressed(KeyCode::ControlLeft)
+                    .and_eager(input_just_pressed(MouseButton::Left)),
+            ),
+        );
+
+        app.add_systems(
+            Update,
+            remove_all_selection.run_if(input_just_pressed(MouseButton::Left)),
+        );
+
+        app.add_systems(Update, report_elements);
+
         app.add_observer(lock_camera);
         app.add_observer(unlock_camera);
         app.add_observer(drag_node);
@@ -107,14 +174,24 @@ impl Plugin for PCBVisualisationPlugin {
     }
 }
 
-#[derive(Component)]
+#[derive(Debug, Clone, Copy, Component)]
 struct TraceRef(EdgeIndex);
 
-#[derive(Component)]
+#[derive(Debug, Clone, Copy, Component)]
 struct NodeRef(NodeIndex);
 
-#[derive(Component)]
+#[derive(Debug, Clone, Copy, Component)]
 struct Board;
+
+#[derive(Debug, Clone, Copy, Component)]
+struct Selected;
+
+#[derive(Debug, Clone, Resource)]
+struct BoardMaterials {
+    pub white: Handle<StandardMaterial>,
+    pub hovered: Handle<StandardMaterial>,
+    pub selected: Handle<StandardMaterial>,
+}
 
 /// Space between the outermost nodes and the board edge. Must be larger than `BOARD_CORNER_RADIUS`.
 const BOARD_MARGIN: f32 = 1.0;
@@ -122,8 +199,8 @@ const BOARD_CORNER_RADIUS: f32 = 0.5;
 /// How much taller a pad is than the board, split over both sides.
 const PAD_EXTRA_HEIGHT: f32 = 0.3;
 
+const HOVERED_COLOR: Color = Color::srgb_u8(77, 190, 250);
 const SELECTED_COLOR: Color = Color::srgb_u8(255, 248, 122);
-const HOVER_COLOR: Color = Color::srgb_u8(77, 190, 250);
 
 fn apply_status(world: &mut World) {
     let Some(state) = world.get_resource::<SimStatus>() else {
@@ -174,7 +251,7 @@ fn setup(
         ),
     ));
 
-    let material = materials.add(Color::WHITE);
+    let white_material = materials.add(Color::WHITE);
 
     let graph = pcb.get_graph();
 
@@ -196,7 +273,7 @@ fn setup(
         spawn_trace(
             &mut commands,
             mesh,
-            material.clone(),
+            white_material.clone(),
             t,
             pcb_to_world(start.coordinates),
             pcb_to_world(end.coordinates),
@@ -212,7 +289,7 @@ fn setup(
         spawn_node(
             &mut commands,
             pad_mesh.clone(),
-            material.clone(),
+            white_material.clone(),
             node_index,
             pcb_to_world(node.coordinates),
             Visibility::default(),
@@ -234,6 +311,12 @@ fn setup(
         })),
         Transform::default(),
     ));
+
+    commands.insert_resource(BoardMaterials {
+        white: white_material,
+        hovered: materials.add(HOVERED_COLOR),
+        selected: materials.add(SELECTED_COLOR),
+    });
 
     commands.spawn((PointLight::default(), Transform::from_xyz(0.0, 6.0, 4.0)));
 }
@@ -369,6 +452,7 @@ fn spawn_trace(
         Mesh3d(mesh),
         MeshMaterial3d(material),
         TraceRef(trace_index),
+        Hovered::default(),
         t,
         visibility,
     ));
@@ -388,6 +472,7 @@ fn spawn_node(
         MeshMaterial3d(material),
         Transform::from_translation(pos),
         NodeRef(node_index),
+        Hovered::default(),
         visibility,
     ));
 }
@@ -565,4 +650,102 @@ fn drag_node(
 
     // TODO 3: update the node's coordinates in the PCB
     pcb.update_node(node_index, |n| n.coordinates = world_to_pcb(point));
+}
+
+/// Picks the material of every trace and node. Being selected wins over being hovered.
+fn update_part_materials(
+    mut parts: Query<
+        (
+            &Hovered,
+            Has<Selected>,
+            &mut MeshMaterial3d<StandardMaterial>,
+        ),
+        Or<(QueryWith<TraceRef>, QueryWith<NodeRef>)>,
+    >,
+    materials: Res<BoardMaterials>,
+) {
+    for (hovered, is_selected, mut material) in &mut parts {
+        let wanted = if hovered.get() {
+            &materials.hovered
+        } else if is_selected {
+            &materials.selected
+        } else {
+            &materials.white
+        };
+
+        if material.0 != *wanted {
+            material.0 = wanted.clone();
+        }
+    }
+}
+
+fn toggle_select(
+    parts: Query<(Entity, &Hovered, Has<Selected>), Or<(QueryWith<TraceRef>, QueryWith<NodeRef>)>>,
+    mut commands: Commands,
+) {
+    for (entity, hovered, is_selected) in &parts {
+        if hovered.get() {
+            if is_selected {
+                commands.entity(entity).remove::<Selected>();
+            } else {
+                commands.entity(entity).insert(Selected);
+            }
+        }
+    }
+}
+
+fn remove_all_selection(
+    parts: Query<Entity, (Or<(QueryWith<TraceRef>, QueryWith<NodeRef>)>,)>,
+    hover_map: Res<HoverMap>,
+    mut commands: Commands,
+) {
+    let Some(hits) = hover_map.get(&PointerId::Mouse) else {
+        return;
+    };
+
+    if hits
+        .into_iter()
+        .filter(|e| parts.get(*e.0).is_ok())
+        .next()
+        .is_some()
+    {
+        return;
+    }
+
+    for entity in parts {
+        commands.entity(entity).remove::<Selected>();
+    }
+}
+
+fn report_elements(
+    traces: Query<(&TraceRef, &Hovered, Has<Selected>)>,
+    nodes: Query<(&NodeRef, &Hovered, Has<Selected>)>,
+    mut elements: ResMut<SelectedElements>,
+) {
+    let mut hovered = None;
+
+    let mut selected_traces = Vec::new();
+    let mut selected_nodes = Vec::new();
+
+    for (trace, h, selected) in &traces {
+        if h.get() && hovered.is_none() {
+            hovered = Some(TraceOrNode::Trace(trace.0));
+        }
+        if selected {
+            selected_traces.push(trace.0);
+        }
+    }
+
+    for (node, h, selected) in &nodes {
+        if h.get() && hovered.is_none() {
+            hovered = Some(TraceOrNode::Node(node.0));
+        }
+        if selected {
+            selected_nodes.push(node.0);
+        }
+    }
+
+    elements.hovered = hovered;
+    elements.nodes = selected_nodes;
+    elements.traces = selected_traces;
 }

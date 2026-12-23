@@ -191,7 +191,7 @@ impl PCB<Running> {
         self.t_s += self.dt_s;
     }
 
-    pub fn edit(mut self) -> PCB<Editable> {
+    pub fn edit(self) -> PCB<Editable> {
         PCB {
             dt_s: self.dt_s,
             t_s: self.t_s,
