@@ -30,9 +30,12 @@ pub fn Sidebar(
     view! {
         <div class="border-kicad-red bg-kicad-schematic flex h-full flex-col gap-4 overflow-y-auto border-2 p-4">
             <div class="flex justify-between">
-                <Button on_click=on_toggle>
-                    {move || if running.get() { "Pause" } else { "Play" }}
-                </Button>
+                <div class="flex gap-2">
+                    <Button on_click=on_toggle>
+                        {move || if running.get() { "Pause" } else { "Play" }}
+                    </Button>
+                    <Button on_click=move |_| edit.run(PcbEdit::Reset)>"Reset"</Button>
+                </div>
                 <Button on_click=on_hide>"Hide sidebar"</Button>
             </div>
             <SpeedSlider pcb steps_per_s on_speed />

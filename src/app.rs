@@ -333,9 +333,13 @@ fn reset_simulation(world: &mut World) {
 }
 
 /// Applies the edits from Leptos. If the simulation is running, this stops it, and
-/// `apply_status` starts it again at the end of the same frame.
+/// `apply_status` starts it again at the end of the same frame, except after a reset.
 fn apply_pcb_edits(world: &mut World) {
     let edits: Vec<_> = world.resource_mut::<Messages<PcbEdit>>().drain().collect();
+
+    if edits.iter().any(|edit| matches!(edit, PcbEdit::Reset)) {
+        world.resource_mut::<SimStatus>().running = false;
+    }
 
     let Some(mut pcb) = make_editable(world) else {
         return;

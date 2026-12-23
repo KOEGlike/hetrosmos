@@ -82,6 +82,8 @@ pub enum PcbEdit {
     SetTimeStep {
         dt_s: f64,
     },
+    /// Stops the simulation, and sets the waves and the time back to zero.
+    Reset,
 }
 
 /// The PCB as it was after the last edit, sent from Bevy to Leptos. Cheap to clone.
@@ -336,6 +338,10 @@ impl PCB<Editable> {
                 for trace_index in self.graph.edge_indices().collect::<Vec<_>>() {
                     self.resize_cells(trace_index);
                 }
+                self.reset();
+                Some(())
+            }
+            PcbEdit::Reset => {
                 self.reset();
                 Some(())
             }
@@ -610,18 +616,38 @@ impl Trace {
 
 pub fn test_board() -> PCB<Editable> {
     let mut pcb = PCB::new(5e-10 / 5.0, 1.0);
+
     let source = Element::Source {
         voltage: 3.0,
         voltage_ramp: SourceWaveform::CosineRamp { rise_s: 5e-9 },
         r: 50.0,
     };
+
+    let vel = 1.5e8;
+    let r_per_m = 5.0;
+
     let a = pcb.add_node((0.0, 0.0), Some(source));
     let b = pcb.add_node((3.0, 0.0), None);
-    let c = pcb.add_node((3.0, 4.0), Some(Element::RToGND(0.0)));
-    pcb.add_trace(a, NodeIndexOrNode::Index(b), Trace::new(5.0, 50.0, 1.5e8))
+    let c = pcb.add_node((9.0, 6.0), Some(Element::RToGND(50.0)));
+    let d = pcb.add_node((6.0, -3.0), None);
+    let e = pcb.add_node((9.0, -6.0), None);
+
+    pcb.add_trace(a, NodeIndexOrNode::Index(b), Trace::new(r_per_m, 50.0, vel))
         .unwrap();
-    pcb.add_trace(a, NodeIndexOrNode::Index(c), Trace::new(5.0, 100.0, 1.5e8))
+
+    pcb.add_trace(b, NodeIndexOrNode::Index(c), Trace::new(r_per_m, 50.0, vel))
         .unwrap();
+
+    pcb.add_trace(b, NodeIndexOrNode::Index(d), Trace::new(r_per_m, 50.0, vel))
+        .unwrap();
+
+    pcb.add_trace(
+        d,
+        NodeIndexOrNode::Index(e),
+        Trace::new(r_per_m, 100.0, vel),
+    )
+    .unwrap();
+
     pcb
 }
 
