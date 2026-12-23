@@ -1,5 +1,6 @@
 use crate::camera_input::CustomInputPlugin;
 use crate::simulation::{Coord, Editable, PCB, Running, SimulationState, dist, test_board};
+use bevy::input::common_conditions::input_just_pressed;
 use bevy::{
     asset::{AssetMetaCheck, RenderAssetUsages},
     camera_controller::pan_orbit_camera::prelude::*,
@@ -55,20 +56,12 @@ impl Plugin for PCBVisualisationPlugin {
     fn build(&self, app: &mut App) {
         app.add_plugins((DefaultPanOrbitCameraPlugins, CustomInputPlugin));
         app.insert_resource(test_board());
-        app.add_systems(
-            Startup,
-            (
-                setup.run_if(resource_exists::<PCB<Editable>>),
-                start_simulation,
-            )
-                .chain(),
-        );
+
+        app.add_systems(Startup, setup.run_if(resource_exists::<PCB<Editable>>));
+
         app.add_systems(
             Update,
-            (
-                animate_walls::<Editable>.run_if(resource_exists::<PCB<Editable>>),
-                animate_walls::<Running>.run_if(resource_exists::<PCB<Running>>),
-            ),
+            animate_walls::<Running>.run_if(resource_exists::<PCB<Running>>),
         );
         app.add_systems(
             Update,
@@ -79,6 +72,11 @@ impl Plugin for PCBVisualisationPlugin {
             FixedUpdate,
             step_simulation.run_if(resource_exists::<PCB<Running>>),
         );
+
+        app.add_systems(
+            Update,
+            toggle_simulation.run_if(input_just_pressed(KeyCode::Space)),
+        );
     }
 }
 
@@ -88,9 +86,15 @@ struct TraceRef(EdgeIndex);
 #[derive(Component)]
 struct NodeRef(NodeIndex);
 
-fn start_simulation(world: &mut World) {
+fn toggle_simulation(world: &mut World) {
     if let Some(pcb) = world.remove_resource::<PCB<Editable>>() {
         world.insert_resource(pcb.simulate());
+        return;
+    }
+
+    if let Some(pcb) = world.remove_resource::<PCB<Running>>() {
+        world.insert_resource(pcb.edit());
+        return;
     }
 }
 

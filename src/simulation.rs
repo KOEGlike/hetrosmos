@@ -192,14 +192,9 @@ impl PCB<Running> {
     }
 
     pub fn edit(mut self) -> PCB<Editable> {
-        for edge in self.graph.edge_indices().collect::<Vec<_>>() {
-            let w = &mut self.graph[edge];
-            w.bwd.iter_mut().for_each(|x| *x = 0.0);
-            w.fwd.iter_mut().for_each(|x| *x = 0.0);
-        }
         PCB {
             dt_s: self.dt_s,
-            t_s: 0.0,
+            t_s: self.t_s,
             pcb_thickness: self.pcb_thickness,
             graph: self.graph,
             marker: PhantomData,
@@ -219,14 +214,20 @@ impl PCB<Editable> {
     }
 
     pub fn delete_node(&mut self, node_index: NodeIndex) -> Option<Node> {
+        self.reset();
+
         self.graph.remove_node(node_index)
     }
 
     pub fn delete_trace(&mut self, trace_index: EdgeIndex) -> Option<Trace> {
+        self.reset();
+
         self.graph.remove_edge(trace_index)
     }
 
     pub fn add_node(&mut self, coord: Coord, element: Option<Element>) -> NodeIndex {
+        self.reset();
+
         self.graph.add_node(Node {
             coordinates: coord,
             element,
@@ -248,6 +249,8 @@ impl PCB<Editable> {
             return None;
         }
 
+        self.reset();
+
         self.resize_cells(trace_index)
     }
 
@@ -265,6 +268,8 @@ impl PCB<Editable> {
         for edge_index in edge_indices {
             self.resize_cells(edge_index);
         }
+
+        self.reset();
 
         Some(())
     }
@@ -306,6 +311,8 @@ impl PCB<Editable> {
 
         self.resize_cells(trace_index);
 
+        self.reset();
+
         Some(trace_index)
     }
 
@@ -329,7 +336,18 @@ impl PCB<Editable> {
         remove_node_if_empty(a);
         remove_node_if_empty(b);
 
+        self.reset();
+
         weight
+    }
+
+    pub fn reset(&mut self) {
+        for edge in self.graph.edge_indices().collect::<Vec<_>>() {
+            let w = &mut self.graph[edge];
+            w.bwd.iter_mut().for_each(|x| *x = 0.0);
+            w.fwd.iter_mut().for_each(|x| *x = 0.0);
+        }
+        self.t_s = 0.0;
     }
 
     pub fn simulate(self) -> PCB<Running> {
