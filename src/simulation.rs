@@ -473,12 +473,10 @@ impl Trace {
 }
 
 pub fn test_board() -> PCB<Editable> {
-    let mut pcb = PCB::new(5e-10, 0.0016);
+    let mut pcb = PCB::new(5e-10 / 5.0, 1.0);
     let source = Element::Source {
         voltage: 3.0,
-        voltage_ramp: SourceWaveform::CosineRamp {
-            rise_s: 1.5e8 / 100.0,
-        },
+        voltage_ramp: SourceWaveform::CosineRamp { rise_s: 5e-9 },
         r: 50.0,
     };
     let a = pcb.add_node((0.0, 0.0), Some(source));

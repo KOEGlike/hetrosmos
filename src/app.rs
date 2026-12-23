@@ -66,7 +66,8 @@ impl Plugin for PCBVisualisationPlugin {
         );
         app.add_systems(
             Update,
-            sync_transforms.run_if(resource_exists_and_changed::<PCB<Editable>>),
+            (sync_transforms, sync_board)
+                .run_if(resource_exists_and_changed::<PCB<Editable>>),
         );
 
         app.add_systems(
@@ -90,6 +91,15 @@ struct TraceRef(EdgeIndex);
 
 #[derive(Component)]
 struct NodeRef(NodeIndex);
+
+#[derive(Component)]
+struct Board;
+
+/// Space between the outermost nodes and the board edge. Must be larger than `BOARD_CORNER_RADIUS`.
+const BOARD_MARGIN: f32 = 1.0;
+const BOARD_CORNER_RADIUS: f32 = 0.5;
+/// How much taller a pad is than the board, split over both sides.
+const PAD_EXTRA_HEIGHT: f32 = 0.3;
 
 fn toggle_simulation(world: &mut World) {
     if let Some(pcb) = world.remove_resource::<PCB<Editable>>() {
@@ -138,6 +148,7 @@ fn setup(
             &heights,
             trace_depth(trace.impedance),
             dist(start.coordinates, end.coordinates) as f32,
+            pcb.pcb_thickness as f32,
         ));
 
         spawn_trace(
@@ -151,7 +162,7 @@ fn setup(
         );
     }
 
-    let pad_mesh = meshes.add(Sphere::new(0.1));
+    let pad_mesh = meshes.add(Cylinder::new(0.75 / 2.0, PAD_EXTRA_HEIGHT + pcb.pcb_thickness as f32));
     for (node_index, node) in graph.node_references() {
         spawn_node(
             &mut commands,
@@ -163,7 +174,74 @@ fn setup(
         );
     }
 
+    // `sync_board` gives it its real shape, on the first frame and after every edit.
+    commands.spawn((
+        Board,
+        Mesh3d(meshes.add(board_mesh(
+            Vec2::splat(2.0 * BOARD_MARGIN),
+            pcb.pcb_thickness as f32,
+        ))),
+        MeshMaterial3d(materials.add(StandardMaterial {
+            base_color: Color::srgb(0.02, 0.3, 0.12),
+            perceptual_roughness: 0.6,
+            ..default()
+        })),
+        Transform::default(),
+    ));
+
     commands.spawn((PointLight::default(), Transform::from_xyz(0.0, 6.0, 4.0)));
+}
+
+/// Fits the board around all nodes.
+fn sync_board(
+    board: Single<(&Mesh3d, &mut Transform), QueryWith<Board>>,
+    pcb: Res<PCB<Editable>>,
+    mut meshes: ResMut<Assets<Mesh>>,
+) {
+    let (mesh3d, mut transform) = board.into_inner();
+
+    let bounds = pcb
+        .get_graph()
+        .node_weights()
+        .map(|n| pcb_to_world(n.coordinates))
+        .fold(None, |bounds: Option<(Vec3, Vec3)>, p| {
+            let (min, max) = bounds.unwrap_or((p, p));
+            Some((min.min(p), max.max(p)))
+        });
+    let Some((min, max)) = bounds else { return };
+
+    transform.translation = (min + max) / 2.0;
+
+    let size = (max - min).xz() + Vec2::splat(2.0 * BOARD_MARGIN);
+    if let Some(mut mesh) = meshes.get_mut(&mesh3d.0) {
+        *mesh = board_mesh(size, pcb.pcb_thickness as f32);
+    }
+}
+
+/// A flat box with rounded corners, centered on the origin.
+fn board_mesh(size: Vec2, thickness: f32) -> Mesh {
+    const STEPS: usize = 8; // points per corner
+    let half = size / 2.0 - Vec2::splat(BOARD_CORNER_RADIUS);
+    let corners = [
+        Vec2::new(1.0, 1.0),
+        Vec2::new(-1.0, 1.0),
+        Vec2::new(-1.0, -1.0),
+        Vec2::new(1.0, -1.0),
+    ];
+
+    let mut outline = Vec::new();
+    for (i, corner) in corners.into_iter().enumerate() {
+        for step in 0..=STEPS {
+            let angle = (i as f32 + step as f32 / STEPS as f32) * std::f32::consts::FRAC_PI_2;
+            outline.push(corner * half + BOARD_CORNER_RADIUS * Vec2::from_angle(angle));
+        }
+    }
+
+    let shape = ConvexPolygon::new(outline).expect("board must be larger than its corners");
+    Extrusion::new(shape, thickness)
+        .mesh()
+        .build()
+        .rotated_by(Quat::from_rotation_x(-std::f32::consts::FRAC_PI_2))
 }
 
 fn lock_camera(
@@ -198,7 +276,12 @@ fn sync_transforms(
         let heights: Vec<f32> = trace.cell_voltages().map(|v| v as f32).collect();
 
         if let Some(mut mesh) = meshes.get_mut(&mesh3d.0) {
-            *mesh = wall_mesh(&heights, trace_depth(trace.impedance), len);
+            *mesh = wall_mesh(
+                &heights,
+                trace_depth(trace.impedance),
+                len,
+                pcb.pcb_thickness as f32,
+            );
         }
 
         *transform = match trace_transform(
@@ -279,12 +362,17 @@ fn animate_walls<S: SimulationState>(
         let heights: Vec<f32> = trace.cell_voltages().map(|v| v as f32).collect();
 
         if let Some(mut mesh) = meshes.get_mut(&mesh3d.0) {
-            *mesh = wall_mesh(&heights, trace_depth(trace.impedance), len);
+            *mesh = wall_mesh(
+                &heights,
+                trace_depth(trace.impedance),
+                len,
+                pcb.pcb_thickness as f32,
+            );
         }
     }
 }
 
-fn wall_mesh(heights: &[f32], depth: f32, len: f32) -> Mesh {
+fn wall_mesh(heights: &[f32], depth: f32, len: f32, pcb_thickness: f32) -> Mesh {
     let mut positions: Vec<Vec3> = Vec::new();
     let mut indices: Vec<u32> = Vec::new();
     let mut colors: Vec<[f32; 4]> = Vec::new();
@@ -298,7 +386,14 @@ fn wall_mesh(heights: &[f32], depth: f32, len: f32) -> Mesh {
         let calc_pos = |front: bool| -> [Vec3; 2] {
             let init = Vec3::ZERO.with_x(i as f32 * cell_length);
             let base = init.with_z(depth / if front { 2.0 } else { -2.0 });
-            let mut pos = [base, base.with_y(*h)];
+
+            let y = if *h < 0.0 {
+                *h - pcb_thickness / 2.0 - 0.1
+            } else {
+                *h + pcb_thickness / 2.0 + 0.1
+            };
+
+            let mut pos = [base, base.with_y(y)];
 
             if *h < 0.0 {
                 pos.reverse();
@@ -399,6 +494,10 @@ fn drag_node(
     camera: Single<(&Camera, &GlobalTransform)>,
     pcb: Option<ResMut<PCB<Editable>>>, // None while the simulation runs
 ) {
+    if drag.button != PointerButton::Primary {
+        return;
+    }
+
     let Some(mut pcb) = pcb else { return };
 
     // TODO 1: get the NodeRef of drag.entity, or return if it has none
@@ -411,9 +510,10 @@ fn drag_node(
         return;
     };
 
-    // TODO 2: find the point on the board that the ray hits
+    // Use the height of the pad's top, since that's what the user grabs.
+    let pad_top = Vec3::ZERO.with_y((PAD_EXTRA_HEIGHT + pcb.pcb_thickness as f32) / 2.0);
     let Some(point) =
-        ray.plane_intersection_point(Vec3::ZERO, InfinitePlane3d::new(Vec3::ZERO.with_y(1.0)))
+        ray.plane_intersection_point(pad_top, InfinitePlane3d::new(Vec3::ZERO.with_y(1.0)))
     else {
         return;
     };
