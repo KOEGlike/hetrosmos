@@ -1,4 +1,4 @@
-use impedance_explorable::app::App;
+use hetrosmos::app::App;
 
 fn main() {
     console_error_panic_hook::set_once();

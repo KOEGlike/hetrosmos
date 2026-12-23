@@ -5,7 +5,7 @@ use petgraph::{
     graph::{EdgeIndex, NodeIndex},
     prelude::*,
     stable_graph::StableGraph,
-    visit::EdgeRef,
+    visit::{EdgeRef, IntoEdgeReferences},
 };
 
 pub type Coord = (f64, f64);
@@ -18,6 +18,30 @@ pub struct PCB<S: SimulationState> {
     // Nodes are the coordinates of the trace ends
     graph: StableGraph<Node, Trace, Directed>,
     marker: PhantomData<S>,
+}
+
+/// The voltage of every cell of one trace.
+#[derive(Debug, Clone)]
+pub struct TraceWave {
+    pub trace_index: EdgeIndex,
+    pub len: f64,
+    pub voltages: Vec<f32>,
+}
+
+/// The waves on all traces, sent from Bevy to Leptos whenever they change. Cheap to clone.
+#[derive(bevy::prelude::Message, Debug, Clone)]
+pub struct TraceWaves {
+    /// The simulated time that has passed, in seconds.
+    pub t_s: f64,
+    traces: Arc<Vec<TraceWave>>,
+}
+
+impl Deref for TraceWaves {
+    type Target = [TraceWave];
+
+    fn deref(&self) -> &Self::Target {
+        &self.traces
+    }
 }
 
 pub trait SimulationState: Send + Sync + 'static {}
@@ -50,6 +74,13 @@ pub enum PcbEdit {
     UpdateNode {
         node_index: NodeIndex,
         node: Node,
+    },
+    SetThickness {
+        thickness: f64,
+    },
+    /// A shorter time step gives every trace more cells.
+    SetTimeStep {
+        dt_s: f64,
     },
 }
 
@@ -96,6 +127,25 @@ impl<S: SimulationState> PCB<S> {
             graph: self.graph.clone(),
             marker: PhantomData,
         }))
+    }
+
+    /// How much time one step simulates, in seconds.
+    pub fn dt_s(&self) -> f64 {
+        self.dt_s
+    }
+
+    pub fn waves(&self) -> TraceWaves {
+        let waves = self.graph.edge_references().filter_map(|trace| {
+            Some(TraceWave {
+                trace_index: trace.id(),
+                len: self.trace_len(trace.id())?,
+                voltages: trace.weight().cell_voltages().map(|v| v as f32).collect(),
+            })
+        });
+        TraceWaves {
+            t_s: self.t_s,
+            traces: Arc::new(waves.collect()),
+        }
     }
 
     pub fn get_graph(&self) -> &StableGraph<Node, Trace, Directed> {
@@ -276,6 +326,20 @@ impl PCB<Editable> {
                 t.velocity_m_per_s = trace.velocity_m_per_s;
             }),
             PcbEdit::UpdateNode { node_index, node } => self.update_node(node_index, |n| *n = node),
+            // Only changes how the board looks, so the waves can stay.
+            PcbEdit::SetThickness { thickness } if thickness > 0.0 => {
+                self.pcb_thickness = thickness;
+                Some(())
+            }
+            PcbEdit::SetTimeStep { dt_s } if dt_s > 0.0 => {
+                self.dt_s = dt_s;
+                for trace_index in self.graph.edge_indices().collect::<Vec<_>>() {
+                    self.resize_cells(trace_index);
+                }
+                self.reset();
+                Some(())
+            }
+            PcbEdit::SetThickness { .. } | PcbEdit::SetTimeStep { .. } => None,
         }
     }
 
@@ -433,13 +497,13 @@ pub enum NodeIndexOrNode {
     Node(Node),
 }
 
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Node {
     pub coordinates: Coord,
     pub element: Option<Element>,
 }
 
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, PartialEq)]
 pub enum Element {
     RToGND(f64),
     Source {
@@ -463,7 +527,7 @@ impl Element {
     }
 }
 
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, PartialEq)]
 pub enum SourceWaveform {
     Step { rise_s: f64 },
     Pulse { t0_s: f64, width_s: f64 },

@@ -3460,6 +3460,17 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "e17592d60ebacc7d5e169f4663c5f84f9161cc90328abcfe8456f41e4dfcb284"
 
 [[package]]
+name = "hetrosmos"
+version = "0.1.0"
+dependencies = [
+ "bevy",
+ "console_error_panic_hook",
+ "leptos",
+ "leptos-bevy-canvas",
+ "petgraph",
+]
+
+[[package]]
 name = "hexasphere"
 version = "19.0.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3666,17 +3677,6 @@ dependencies = [
  "moxcms",
  "num-traits",
  "png",
-]
-
-[[package]]
-name = "impedance-explorable"
-version = "0.1.0"
-dependencies = [
- "bevy",
- "console_error_panic_hook",
- "leptos",
- "leptos-bevy-canvas",
- "petgraph",
 ]
 
 [[package]]

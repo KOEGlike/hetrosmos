@@ -1,8 +1,10 @@
+use crate::article::Article;
 use crate::camera_input::CustomInputPlugin;
+use crate::sidebar::{Button, ElapsedTime, FpsCounter, Sidebar};
 use crate::simulation::{
-    Coord, Editable, Element, PCB, PcbEdit, PcbSnapshot, Running, SimulationState, dist, test_board,
+    Coord, Editable, Element, PCB, PcbEdit, PcbSnapshot, Running, SimulationState, TraceWaves,
+    dist, test_board,
 };
-use bevy::ecs::entity;
 use bevy::input::common_conditions::{input_just_pressed, input_pressed};
 use bevy::picking::hover::HoverMap;
 use bevy::picking::pointer::PointerId;
@@ -12,12 +14,11 @@ use bevy::{
     mesh::{Indices, PrimitiveTopology},
     picking::hover::Hovered,
     prelude::{With as QueryWith, *},
-    window::WindowResolution,
+    window::{PrimaryWindow, WindowResolution},
 };
-use leptos::either::EitherOf9Future::E;
+use leptos::prelude::*;
 use leptos::reactive::traits::Update;
-use leptos::{leptos_dom::logging::console_log, prelude::*};
-use leptos_bevy_canvas::prelude::*;
+use leptos_bevy_canvas::{prelude::*, traits::HasSender};
 use petgraph::graph::{EdgeIndex, NodeIndex};
 use petgraph::visit::IntoNodeReferences;
 use std::collections::HashSet;
@@ -27,14 +28,28 @@ struct SimStatus {
     pub running: bool,
 }
 
+/// How many simulation steps run per second.
+#[derive(Debug, Clone, Copy, PartialEq, Resource)]
+struct SimSpeed {
+    pub steps_per_s: f64,
+}
+
+/// How visible the board is, from 0 to 1.
+#[derive(Debug, Clone, Copy, PartialEq, Resource)]
+struct BoardOpacity(f32);
+
+/// How many frames Bevy draws per second, sent to Leptos twice a second.
+#[derive(Debug, Clone, Copy, Message)]
+pub struct Fps(pub f32);
+
 #[derive(Debug, Clone, Copy, PartialEq)]
-enum TraceOrNode {
+pub enum TraceOrNode {
     Trace(EdgeIndex),
     Node(NodeIndex),
 }
 
 #[derive(Debug, Clone, PartialEq, Resource)]
-struct SelectedElements {
+pub struct SelectedElements {
     pub traces: Vec<EdgeIndex>,
     pub nodes: Vec<NodeIndex>,
     pub hovered: Option<TraceOrNode>,
@@ -43,6 +58,9 @@ struct SelectedElements {
 #[component]
 pub fn App() -> impl IntoView {
     let (status, status_duplex) = signal_synced(SimStatus { running: false });
+    let (speed, speed_duplex) = signal_synced(SimSpeed { steps_per_s: 64.0 });
+
+    let (opacity, opacity_duplex) = signal_synced(BoardOpacity(0.8));
 
     let (selected, selected_duplex) = signal_synced(SelectedElements {
         traces: Vec::new(),
@@ -55,95 +73,91 @@ pub fn App() -> impl IntoView {
     let (pcb, snapshot_sender) = message_b2l::<PcbSnapshot>();
     // `Callback` and `Signal` are `Copy`, so any number of closures can use them.
     let pcb = Signal::derive(move || pcb.get());
+    let (waves, wave_sender) = message_b2l::<TraceWaves>();
+    let waves = Signal::derive(move || waves.get());
+    let (fps, fps_sender) = message_b2l::<Fps>();
     let edit_pcb = Callback::new(move |edit: PcbEdit| {
         edits.send(edit).expect("the Bevy app is running");
     });
 
+    let running = Signal::derive(move || status.get().running);
+    let (sidebar_visible, set_sidebar_visible) = signal(true);
+    let (article_visible, set_article_visible) = signal(true);
+
     view! {
-        <div class="h-screen w-screen">
+        <div class="fixed inset-0">
             <BevyCanvas init=move || {
-                init_bevy_app(status_duplex, selected_duplex, edit_receiver, snapshot_sender)
+                init_bevy_app(
+                    status_duplex,
+                    speed_duplex,
+                    opacity_duplex,
+                    selected_duplex,
+                    edit_receiver,
+                    snapshot_sender,
+                    wave_sender,
+                    fps_sender,
+                )
             } />
         </div>
-        <div class="absolute top-0 left-0 h-screen w-96 p-4">
-            <div class="border-kicad-red bg-kicad-schematic h-full w-fill border-2 border-solid p-4">
-                <button on:click=move |_| {
-                    status.update(|s| s.running = !s.running);
-                }>{move || if status.get().running { "Pause" } else { "Play" }}</button>
-                <br />
-                "Selected traces:"
-                <ul>
-                    {move || {
-                        let pcb = pcb.get()?;
-                        let items = selected
-                            .get()
-                            .traces
-                            .into_iter()
-                            .filter_map(|trace_index| {
-                                let trace = pcb.get_graph().edge_weight(trace_index)?;
-                                let len = pcb.trace_len(trace_index)?;
-                                Some(
-                                    view! {
-                                        <li>
-                                            {format!(
-                                                "Trace {}: {} Ω, {len:.2} m ",
-                                                trace_index.index(),
-                                                trace.impedance,
-                                            )}
-                                            <button on:click=move |_| edit_pcb.run(PcbEdit::RemoveTrace {
-                                                trace_index,
-                                            })>"Remove"</button>
-                                        </li>
-                                    },
-                                )
-                            })
-                            .collect_view();
-                        Some(items)
-                    }}
-                </ul>
-                <br />
-                "Selected nodes:"
-                <ul>
-                    {move || {
-                        selected
-                            .get()
-                            .nodes
-                            .into_iter()
-                            .map(|node_index| {
-                                view! {
-                                    <li>
-                                        {format!("Node {} ", node_index.index())}
-                                        <button on:click=move |_| edit_pcb.run(PcbEdit::RemoveNode {
-                                            node_index,
-                                        })>"Remove"</button>
-                                    </li>
-                                }
-                            })
-                            .collect_view()
-                    }}
-                </ul>
-                {move || {
-                    let [a, b] = selected.get().nodes[..] else { return None };
-                    Some(
-                        view! {
-                            <button on:click=move |_| edit_pcb.run(PcbEdit::AddTrace {
-                                a,
-                                b,
-                            })>"Connect the two nodes"</button>
-                        },
-                    )
-                }}
-            </div>
-        </div>
+        // Lies on top of the 3D view. Only the panels and buttons catch the pointer.
+        <div class="pointer-events-none fixed inset-0 flex">
+            <Show when=move || sidebar_visible.get()>
+                <div class="w-96 shrink-0 p-4 *:pointer-events-auto">
+                    <Sidebar
+                        running
+                        on_toggle=move |_| status.update(|s| s.running = !s.running)
+                        selected=Signal::derive(move || selected.get())
+                        pcb
+                        waves
+                        edit=edit_pcb
+                        steps_per_s=Signal::derive(move || speed.get().steps_per_s)
+                        on_speed=move |steps_per_s| speed.set(SimSpeed { steps_per_s })
+                        opacity=Signal::derive(move || opacity.get().0 as f64)
+                        on_opacity=move |value: f64| opacity.set(BoardOpacity(value as f32))
+                        on_hide=move |_| set_sidebar_visible.set(false)
+                    />
+                </div>
+            </Show>
 
+            <div class="relative min-w-0 flex-1">
+                <Show when=move || !sidebar_visible.get()>
+                    <div class="pointer-events-auto absolute top-4 left-4">
+                        <Button on_click=move |_| {
+                            set_sidebar_visible.set(true)
+                        }>"Show sidebar"</Button>
+                    </div>
+                </Show>
+                <div class="absolute top-4 right-4 flex flex-col items-end gap-2">
+                    <ElapsedTime waves />
+                    <FpsCounter fps=Signal::derive(move || fps.get()) />
+                    <Show when=move || !article_visible.get()>
+                        <div class="pointer-events-auto">
+                            <Button on_click=move |_| {
+                                set_article_visible.set(true)
+                            }>"Show article"</Button>
+                        </div>
+                    </Show>
+                </div>
+            </div>
+
+            <Show when=move || article_visible.get()>
+                <div class="w-[45%] shrink-0 p-4 *:pointer-events-auto">
+                    <Article on_hide=move |_| set_article_visible.set(false) />
+                </div>
+            </Show>
+        </div>
     }
 }
 
 fn init_bevy_app(
     status_duplex: BevyMessageDuplex<SimStatus>,
+    speed_duplex: BevyMessageDuplex<SimSpeed>,
+    opacity_duplex: BevyMessageDuplex<BoardOpacity>,
     selected_duplex: BevyMessageDuplex<SelectedElements>,
     edit_receiver: BevyMessageReceiver<PcbEdit>,
     snapshot_sender: BevyMessageSender<PcbSnapshot>,
+    wave_sender: BevyMessageSender<TraceWaves>,
+    fps_sender: BevyMessageSender<Fps>,
 ) -> App {
     let mut app = App::new();
 
@@ -167,9 +181,13 @@ fn init_bevy_app(
         // bevy_inspector_egui::quick::WorldInspectorPlugin::new(),
     ))
     .sync_leptos_signal_with_resource(status_duplex)
+    .sync_leptos_signal_with_resource(speed_duplex)
+    .sync_leptos_signal_with_resource(opacity_duplex)
     .sync_leptos_signal_with_resource(selected_duplex)
     .import_message_from_leptos(edit_receiver)
     .export_message_to_leptos(snapshot_sender)
+    .export_message_to_leptos(wave_sender)
+    .export_message_to_leptos(fps_sender)
     .add_plugins(PCBVisualisationPlugin);
 
     app
@@ -186,23 +204,36 @@ impl Plugin for PCBVisualisationPlugin {
 
         app.add_systems(
             Update,
-            animate_walls::<Running>.run_if(resource_exists::<PCB<Running>>),
+            (animate_walls::<Running>, publish_waves).run_if(resource_exists::<PCB<Running>>),
         );
 
         app.add_systems(
             FixedUpdate,
             step_simulation.run_if(resource_exists::<PCB<Running>>),
         );
+        app.add_systems(Update, apply_speed.run_if(resource_changed::<SimSpeed>));
 
         app.add_systems(
             Update,
             (
                 toggle_status.run_if(input_just_pressed(KeyCode::Space)),
+                reset_simulation.run_if(input_just_pressed(KeyCode::KeyR)),
+                place_node.run_if(
+                    input_just_pressed(MouseButton::Middle)
+                        .or_eager(input_just_pressed(KeyCode::KeyA))
+                        .and_eager(resource_exists::<PCB<Editable>>),
+                ),
                 // Leaves the PCB editable, so that the systems below see the change.
                 apply_pcb_edits.run_if(on_message::<PcbEdit>),
                 (
                     sync_parts,
-                    (sync_transforms, sync_board, sync_node_material, publish_pcb),
+                    (
+                        sync_transforms,
+                        sync_board,
+                        sync_pad_mesh,
+                        sync_node_material,
+                        publish_pcb,
+                    ),
                 )
                     .chain()
                     .run_if(resource_exists_and_changed::<PCB<Editable>>),
@@ -228,6 +259,11 @@ impl Plugin for PCBVisualisationPlugin {
         );
 
         app.add_systems(Update, report_elements);
+        app.add_systems(Update, publish_fps);
+        app.add_systems(
+            Update,
+            apply_board_opacity.run_if(resource_changed::<BoardOpacity>),
+        );
 
         app.add_observer(lock_camera);
         app.add_observer(unlock_camera);
@@ -279,15 +315,29 @@ const PAD_EXTRA_HEIGHT: f32 = 0.3;
 const HOVERED_COLOR: Color = Color::srgb_u8(77, 190, 250);
 const SELECTED_COLOR: Color = Color::srgb_u8(255, 248, 122);
 
+/// Stops the simulation if it's running, and gives access to the PCB.
+fn make_editable(world: &mut World) -> Option<Mut<'_, PCB<Editable>>> {
+    if let Some(pcb) = world.remove_resource::<PCB<Running>>() {
+        world.insert_resource(pcb.edit());
+    }
+    world.get_resource_mut()
+}
+
+/// Stops the simulation, and sets the waves and the time back to zero.
+fn reset_simulation(world: &mut World) {
+    world.resource_mut::<SimStatus>().running = false;
+
+    if let Some(mut pcb) = make_editable(world) {
+        pcb.reset();
+    }
+}
+
 /// Applies the edits from Leptos. If the simulation is running, this stops it, and
 /// `apply_status` starts it again at the end of the same frame.
 fn apply_pcb_edits(world: &mut World) {
     let edits: Vec<_> = world.resource_mut::<Messages<PcbEdit>>().drain().collect();
 
-    if let Some(pcb) = world.remove_resource::<PCB<Running>>() {
-        world.insert_resource(pcb.edit());
-    }
-    let Some(mut pcb) = world.get_resource_mut::<PCB<Editable>>() else {
+    let Some(mut pcb) = make_editable(world) else {
         return;
     };
 
@@ -298,9 +348,47 @@ fn apply_pcb_edits(world: &mut World) {
     }
 }
 
-/// Sends Leptos a read-only copy of the PCB.
-fn publish_pcb(pcb: Res<PCB<Editable>>, mut snapshots: MessageWriter<PcbSnapshot>) {
+/// Sends Leptos a read-only copy of the PCB. The waves come along, because edits reset them.
+fn publish_pcb(
+    pcb: Res<PCB<Editable>>,
+    mut snapshots: MessageWriter<PcbSnapshot>,
+    mut waves: MessageWriter<TraceWaves>,
+) {
     snapshots.write(pcb.snapshot());
+    waves.write(pcb.waves());
+}
+
+/// Sends Leptos the current voltages, unless it hasn't picked up the last ones yet. A browser tab
+/// in the background doesn't, and the channel would fill up.
+fn publish_waves(
+    pcb: Res<PCB<Running>>,
+    sender: Res<BevyMessageSender<TraceWaves>>,
+    mut waves: MessageWriter<TraceWaves>,
+) {
+    if sender.tx().is_empty() {
+        waves.write(pcb.waves());
+    }
+}
+
+/// Counts frames, and sends Leptos the average of every half second.
+fn publish_fps(
+    time: Res<Time<Real>>,
+    sender: Res<BevyMessageSender<Fps>>,
+    mut messages: MessageWriter<Fps>,
+    mut frames: Local<u32>,
+    mut seconds: Local<f32>,
+) {
+    *frames += 1;
+    *seconds += time.delta_secs();
+
+    if *seconds >= 0.5 {
+        // Same check as in `publish_waves`.
+        if sender.tx().is_empty() {
+            messages.write(Fps(*frames as f32 / *seconds));
+        }
+        *frames = 0;
+        *seconds = 0.0;
+    }
 }
 
 fn status_out_of_date(status: Res<SimStatus>, running: Option<Res<PCB<Running>>>) -> bool {
@@ -357,10 +445,7 @@ fn setup(
     ));
 
     // `sync_parts` spawns the traces and nodes.
-    commands.insert_resource(PadMesh(meshes.add(Cylinder::new(
-        0.75 / 2.0,
-        PAD_EXTRA_HEIGHT + pcb.pcb_thickness as f32,
-    ))));
+    commands.insert_resource(PadMesh(meshes.add(pad_mesh(pcb.pcb_thickness as f32))));
 
     // `sync_board` gives it its real shape, on the first frame and after every edit.
     commands.spawn((
@@ -370,8 +455,8 @@ fn setup(
             pcb.pcb_thickness as f32,
         ))),
         MeshMaterial3d(materials.add(StandardMaterial {
-            base_color: Color::srgba(0.533, 0.91, 0.56, 0.8),
-            alpha_mode: AlphaMode::Blend,
+            // `apply_board_opacity` makes it transparent.
+            base_color: Color::srgb(0.533, 0.91, 0.56),
             perceptual_roughness: 0.6,
             ..default()
         })),
@@ -484,6 +569,21 @@ fn sync_board(
     }
 }
 
+/// Fits the pads to the thickness of the board. All pads share one mesh.
+fn sync_pad_mesh(
+    pcb: Res<PCB<Editable>>,
+    shared_mesh: Res<PadMesh>,
+    mut meshes: ResMut<Assets<Mesh>>,
+) {
+    if let Some(mut mesh) = meshes.get_mut(&shared_mesh.0) {
+        *mesh = pad_mesh(pcb.pcb_thickness as f32);
+    }
+}
+
+fn pad_mesh(pcb_thickness: f32) -> Mesh {
+    Cylinder::new(0.75 / 2.0, PAD_EXTRA_HEIGHT + pcb_thickness).into()
+}
+
 /// A flat box with rounded corners, centered on the origin.
 fn board_mesh(size: Vec2, thickness: f32) -> Mesh {
     const STEPS: usize = 16; // points per corner
@@ -564,6 +664,30 @@ fn sync_transforms(
             *transform = Transform::from_translation(pcb_to_world(node.coordinates));
         };
     }
+}
+
+fn apply_board_opacity(
+    opacity: Res<BoardOpacity>,
+    board: Single<&MeshMaterial3d<StandardMaterial>, QueryWith<Board>>,
+    mut materials: ResMut<Assets<StandardMaterial>>,
+) {
+    if let Some(mut material) = materials.get_mut(&board.0) {
+        material.base_color.set_alpha(opacity.0);
+        material.alpha_mode = if opacity.0 < 1.0 {
+            AlphaMode::Blend
+        } else {
+            AlphaMode::Opaque
+        };
+    }
+}
+
+/// Changes how often `FixedUpdate`, and so `step_simulation`, runs.
+fn apply_speed(speed: Res<SimSpeed>, mut time: ResMut<Time<Fixed>>) {
+    time.set_timestep_hz(speed.steps_per_s);
+
+    // Time that was saved up for a slow step would be spent on a burst of fast ones.
+    let excess = time.overstep().saturating_sub(time.timestep());
+    time.discard_overstep(excess);
 }
 
 fn step_simulation(mut pcb: ResMut<PCB<Running>>) {
@@ -758,6 +882,46 @@ fn world_to_pcb(pos: Vec3) -> Coord {
     (pos.x as f64, pos.z as f64)
 }
 
+/// The spot on the PCB that's under the cursor.
+fn cursor_to_pcb(
+    camera: &Camera,
+    camera_transform: &GlobalTransform,
+    cursor: Vec2,
+    pcb_thickness: f64,
+) -> Option<Coord> {
+    let ray = camera.viewport_to_world(camera_transform, cursor).ok()?;
+
+    // Use the height of the pad's top, since that's what the user grabs.
+    let pad_top = Vec3::ZERO.with_y((PAD_EXTRA_HEIGHT + pcb_thickness as f32) / 2.0);
+    let (x, y) =
+        world_to_pcb(ray.plane_intersection_point(pad_top, InfinitePlane3d::new(Vec3::Y))?);
+
+    // Whole centimeters, so that the sidebar shows readable numbers.
+    let round = |meters: f64| (meters * 100.0).round() / 100.0;
+    Some((round(x), round(y)))
+}
+
+/// Adds a node under the cursor, unless there already is one.
+fn place_node(
+    window: Single<&Window, QueryWith<PrimaryWindow>>,
+    camera: Single<(&Camera, &GlobalTransform)>,
+    nodes: Query<&Hovered, QueryWith<NodeRef>>,
+    mut pcb: ResMut<PCB<Editable>>,
+) {
+    if nodes.iter().any(|hovered| hovered.get()) {
+        return;
+    }
+
+    let (camera, camera_transform) = *camera;
+    let coord = window
+        .cursor_position()
+        .and_then(|cursor| cursor_to_pcb(camera, camera_transform, cursor, pcb.pcb_thickness));
+
+    if let Some(coord) = coord {
+        pcb.add_node(coord, None);
+    }
+}
+
 fn drag_node(
     drag: On<PointerDrag>, // the event: which entity, where the cursor is
     nodes: Query<&NodeRef>,
@@ -776,20 +940,17 @@ fn drag_node(
     };
 
     let (camera, camera_transform) = *camera;
-    let Ok(ray) = camera.viewport_to_world(camera_transform, drag.pointer.position) else {
-        return;
-    };
-
-    // Use the height of the pad's top, since that's what the user grabs.
-    let pad_top = Vec3::ZERO.with_y((PAD_EXTRA_HEIGHT + pcb.pcb_thickness as f32) / 2.0);
-    let Some(point) =
-        ray.plane_intersection_point(pad_top, InfinitePlane3d::new(Vec3::ZERO.with_y(1.0)))
-    else {
+    let Some(coord) = cursor_to_pcb(
+        camera,
+        camera_transform,
+        drag.pointer.position,
+        pcb.pcb_thickness,
+    ) else {
         return;
     };
 
     // TODO 3: update the node's coordinates in the PCB
-    pcb.update_node(node_index, |n| n.coordinates = world_to_pcb(point));
+    pcb.update_node(node_index, |n| n.coordinates = coord);
 }
 
 /// Picks the material of every trace and node. Hovered wins over selected, and
