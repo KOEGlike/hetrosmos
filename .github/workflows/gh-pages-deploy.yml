@@ -58,7 +58,7 @@ jobs:
       - name: Build with Trunk
         # Relative asset paths work both on the custom domain (served from /) and on
         # username.github.io/repo_name.
-        run: ./trunk build --release --public-url ./
+        run: ./trunk build --cargo-profile wasm-release --public-url ./
 
       # Copy index.html to 404.html for SPA routing
       # Will allow routing to work if client enters from any route
