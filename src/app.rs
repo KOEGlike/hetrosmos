@@ -1,5 +1,6 @@
 use crate::camera_input::CustomInputPlugin;
 use crate::simulation::{Coord, Editable, PCB, Running, SimulationState, dist, test_board};
+use bevy::ecs::relationship::RelationshipSourceCollection;
 use bevy::input::common_conditions::input_just_pressed;
 use bevy::{
     asset::{AssetMetaCheck, RenderAssetUsages},
@@ -77,6 +78,10 @@ impl Plugin for PCBVisualisationPlugin {
             Update,
             toggle_simulation.run_if(input_just_pressed(KeyCode::Space)),
         );
+
+        app.add_observer(lock_camera);
+        app.add_observer(unlock_camera);
+        app.add_observer(drag_node);
     }
 }
 
@@ -161,6 +166,21 @@ fn setup(
     commands.spawn((PointLight::default(), Transform::from_xyz(0.0, 6.0, 4.0)));
 }
 
+fn lock_camera(
+    press: On<PointerPress>,
+    nodes: Query<&NodeRef>,
+    mut camera: Single<&mut PanOrbitCamera>,
+    pcb: Option<Res<PCB<Editable>>>,
+) {
+    if nodes.contains(press.entity) && pcb.is_some() {
+        camera.enabled_motion.pan = false;
+    }
+}
+
+fn unlock_camera(_press: On<PointerRelease>, mut camera: Single<&mut PanOrbitCamera>) {
+    camera.enabled_motion.pan = true;
+}
+
 fn sync_transforms(
     mut trace_query: Query<(&TraceRef, &Mesh3d, &mut Transform), Without<NodeRef>>,
     mut node_query: Query<(&NodeRef, &mut Transform), Without<TraceRef>>,
@@ -181,10 +201,13 @@ fn sync_transforms(
             *mesh = wall_mesh(&heights, trace_depth(trace.impedance), len);
         }
 
-        *transform = trace_transform(
+        *transform = match trace_transform(
             pcb_to_world(start.coordinates),
             pcb_to_world(end.coordinates),
-        );
+        ) {
+            Some(t) => t,
+            None => continue,
+        };
     }
 
     for (node_index, mut transform) in &mut node_query {
@@ -198,9 +221,9 @@ fn step_simulation(mut pcb: ResMut<PCB<Running>>) {
     pcb.step();
 }
 
-fn trace_transform(a: Vec3, b: Vec3) -> Transform {
-    Transform::from_translation(a)
-        .with_rotation(Quat::from_rotation_arc(Vec3::X, (b - a).normalize()))
+fn trace_transform(a: Vec3, b: Vec3) -> Option<Transform> {
+    let arc = (b - a).try_normalize()?;
+    Some(Transform::from_translation(a).with_rotation(Quat::from_rotation_arc(Vec3::X, arc)))
 }
 
 fn spawn_trace(
@@ -211,14 +234,16 @@ fn spawn_trace(
     a: Vec3,
     b: Vec3,
     visibility: Visibility,
-) {
+) -> Option<()> {
+    let t = trace_transform(a, b)?;
     commands.spawn((
         Mesh3d(mesh),
         MeshMaterial3d(material),
         TraceRef(trace_index),
-        trace_transform(a, b),
+        t,
         visibility,
     ));
+    Some(())
 }
 
 fn spawn_node(
@@ -362,4 +387,37 @@ fn pcb_to_world(coord: Coord) -> Vec3 {
         y: 0.0,
         z: coord.1 as f32,
     }
+}
+
+fn world_to_pcb(pos: Vec3) -> Coord {
+    (pos.x as f64, pos.z as f64)
+}
+
+fn drag_node(
+    drag: On<PointerDrag>, // the event: which entity, where the cursor is
+    nodes: Query<&NodeRef>,
+    camera: Single<(&Camera, &GlobalTransform)>,
+    pcb: Option<ResMut<PCB<Editable>>>, // None while the simulation runs
+) {
+    let Some(mut pcb) = pcb else { return };
+
+    // TODO 1: get the NodeRef of drag.entity, or return if it has none
+    let Ok(node_index) = nodes.get(drag.entity).map(|e| e.0) else {
+        return;
+    };
+
+    let (camera, camera_transform) = *camera;
+    let Ok(ray) = camera.viewport_to_world(camera_transform, drag.pointer.position) else {
+        return;
+    };
+
+    // TODO 2: find the point on the board that the ray hits
+    let Some(point) =
+        ray.plane_intersection_point(Vec3::ZERO, InfinitePlane3d::new(Vec3::ZERO.with_y(1.0)))
+    else {
+        return;
+    };
+
+    // TODO 3: update the node's coordinates in the PCB
+    pcb.update_node(node_index, |n| n.coordinates = world_to_pcb(point));
 }

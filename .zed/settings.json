@@ -31,6 +31,8 @@
     },
     "tailwindcss-language-server": {
       "settings": {
+        // Otherwise `foo.` in Rust is parsed as an Emmet class abbreviation
+        "emmetCompletions": false,
         // replaces tailwindCSS.includeLanguages
         "includeLanguages": {
           "rust": "html",

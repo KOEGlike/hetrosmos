@@ -279,7 +279,7 @@ impl PCB<Editable> {
 
         let trace = self.graph.edge_weight_mut(trace_index)?;
 
-        let nr_of_cells = (((len / trace.velocity_m_per_s) / self.dt_s).round() as usize).max(1);
+        let nr_of_cells = (((len / trace.velocity_m_per_s) / self.dt_s).round() as usize).max(2);
 
         trace.bwd.resize(nr_of_cells, 0.0);
         trace.fwd.resize(nr_of_cells, 0.0);
@@ -476,7 +476,9 @@ pub fn test_board() -> PCB<Editable> {
     let mut pcb = PCB::new(5e-10, 0.0016);
     let source = Element::Source {
         voltage: 3.0,
-        voltage_ramp: SourceWaveform::Step { rise_s: 0.0 },
+        voltage_ramp: SourceWaveform::CosineRamp {
+            rise_s: 1.5e8 / 100.0,
+        },
         r: 50.0,
     };
     let a = pcb.add_node((0.0, 0.0), Some(source));
