@@ -1,9 +1,9 @@
 use crate::article::Article;
 use crate::camera_input::CustomInputPlugin;
+use crate::example_pcbs::ExamplePCBs;
 use crate::sidebar::{Button, ElapsedTime, FpsCounter, Sidebar};
 use crate::simulation::{
-    Coord, Editable, Element, PCB, PcbEdit, PcbSnapshot, Running, SimulationState, TraceWaves,
-    dist, test_board,
+    Coord, Editable, Element, PCB, PcbEdit, PcbSnapshot, Running, SimulationState, TraceWaves, dist,
 };
 use bevy::input::common_conditions::{input_just_pressed, input_pressed};
 use bevy::picking::hover::HoverMap;
@@ -198,7 +198,7 @@ struct PCBVisualisationPlugin;
 impl Plugin for PCBVisualisationPlugin {
     fn build(&self, app: &mut App) {
         app.add_plugins((DefaultPanOrbitCameraPlugins, CustomInputPlugin));
-        app.insert_resource(test_board());
+        app.insert_resource(ExamplePCBs::Landing.pcb());
 
         app.add_systems(Startup, setup.run_if(resource_exists::<PCB<Editable>>));
 

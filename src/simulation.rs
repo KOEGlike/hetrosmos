@@ -1,5 +1,6 @@
 use std::{collections::VecDeque, f64::consts::PI, marker::PhantomData, ops::Deref, sync::Arc};
 
+use leptos::html::tr;
 use petgraph::{
     Directed,
     graph::{EdgeIndex, NodeIndex},
@@ -355,10 +356,9 @@ impl PCB<Editable> {
         self.graph.remove_node(node_index)
     }
 
-    pub fn delete_trace(&mut self, trace_index: EdgeIndex) -> Option<Trace> {
-        self.reset();
-
-        self.graph.remove_edge(trace_index)
+    pub fn with_delete_node(mut self, node_index: NodeIndex) -> (Self, Option<Node>) {
+        let node = self.delete_node(node_index);
+        (self, node)
     }
 
     pub fn add_node(&mut self, coord: Coord, element: Option<Element>) -> NodeIndex {
@@ -368,6 +368,11 @@ impl PCB<Editable> {
             coordinates: coord,
             element,
         })
+    }
+
+    pub fn with_add_node(mut self, coord: Coord, element: Option<Element>) -> (Self, NodeIndex) {
+        let node_index = self.add_node(coord, element);
+        (self, node_index)
     }
 
     pub fn update_trace(
@@ -390,6 +395,15 @@ impl PCB<Editable> {
         self.resize_cells(trace_index)
     }
 
+    pub fn with_update_trace(
+        mut self,
+        trace_index: EdgeIndex,
+        update: impl FnMut(&mut Trace),
+    ) -> (Self, Option<()>) {
+        let res = self.update_trace(trace_index, update);
+        (self, res)
+    }
+
     pub fn update_node(
         &mut self,
         node_index: NodeIndex,
@@ -408,6 +422,15 @@ impl PCB<Editable> {
         self.reset();
 
         Some(())
+    }
+
+    pub fn with_update_node(
+        mut self,
+        node_index: NodeIndex,
+        update: impl FnMut(&mut Node),
+    ) -> (Self, Option<()>) {
+        let res = self.update_node(node_index, update);
+        (self, res)
     }
 
     fn resize_cells(&mut self, trace_index: EdgeIndex) -> Option<()> {
@@ -452,6 +475,16 @@ impl PCB<Editable> {
         Some(trace_index)
     }
 
+    pub fn with_add_trace(
+        mut self,
+        a: NodeIndex,
+        b: NodeIndexOrNode,
+        trace: Trace,
+    ) -> (Self, Option<EdgeIndex>) {
+        let edge_index = self.add_trace(a, b, trace);
+        (self, edge_index)
+    }
+
     pub fn remove_trace(&mut self, trace: EdgeIndex) -> Option<Trace> {
         let (a, b) = self.graph.edge_endpoints(trace)?;
 
@@ -475,6 +508,11 @@ impl PCB<Editable> {
         self.reset();
 
         weight
+    }
+
+    pub fn with_remove_trace(mut self, trace: EdgeIndex) -> (Self, Option<Trace>) {
+        let trace = self.remove_trace(trace);
+        (self, trace)
     }
 
     pub fn reset(&mut self) {
@@ -605,6 +643,33 @@ impl Trace {
         }
     }
 
+    pub fn set_r_per_m(&mut self, r_per_m: f64) {
+        self.r_per_m = r_per_m;
+    }
+
+    pub fn with_r_per_m(mut self, r_per_m: f64) -> Self {
+        self.set_r_per_m(r_per_m);
+        self
+    }
+
+    pub fn set_impedance(&mut self, impedance: f64) {
+        self.impedance = impedance;
+    }
+
+    pub fn with_impedance(mut self, impedance: f64) -> Self {
+        self.set_impedance(impedance);
+        self
+    }
+
+    pub fn set_velocity_m_per_s(&mut self, velocity_m_per_s: f64) {
+        self.velocity_m_per_s = velocity_m_per_s;
+    }
+
+    pub fn with_velocity_m_per_s(mut self, velocity_m_per_s: f64) -> Self {
+        self.set_velocity_m_per_s(velocity_m_per_s);
+        self
+    }
+
     pub fn is_valid(&self) -> bool {
         self.velocity_m_per_s > 0.0 && self.impedance > 0.0 && self.r_per_m >= 0.0
     }
@@ -614,43 +679,18 @@ impl Trace {
     }
 }
 
-pub fn test_board() -> PCB<Editable> {
-    let mut pcb = PCB::new(5e-10 / 5.0, 1.0);
-
-    let source = Element::Source {
-        voltage: 3.0,
-        voltage_ramp: SourceWaveform::CosineRamp { rise_s: 5e-9 },
-        r: 50.0,
-    };
-
-    let vel = 1.5e8;
-    let r_per_m = 5.0;
-
-    let a = pcb.add_node((0.0, 0.0), Some(source));
-    let b = pcb.add_node((3.0, 0.0), None);
-    let c = pcb.add_node((9.0, 6.0), Some(Element::RToGND(50.0)));
-    let d = pcb.add_node((6.0, -3.0), None);
-    let e = pcb.add_node((9.0, -6.0), None);
-
-    pcb.add_trace(a, NodeIndexOrNode::Index(b), Trace::new(r_per_m, 50.0, vel))
-        .unwrap();
-
-    pcb.add_trace(b, NodeIndexOrNode::Index(c), Trace::new(r_per_m, 50.0, vel))
-        .unwrap();
-
-    pcb.add_trace(b, NodeIndexOrNode::Index(d), Trace::new(r_per_m, 50.0, vel))
-        .unwrap();
-
-    pcb.add_trace(
-        d,
-        NodeIndexOrNode::Index(e),
-        Trace::new(r_per_m, 100.0, vel),
-    )
-    .unwrap();
-
-    pcb
-}
-
 pub fn dist(a: Coord, b: Coord) -> f64 {
     ((a.0 - b.0).powi(2) + (a.1 - b.1).powi(2)).sqrt()
+}
+
+impl From<Node> for NodeIndexOrNode {
+    fn from(value: Node) -> Self {
+        NodeIndexOrNode::Node(value)
+    }
+}
+
+impl From<NodeIndex> for NodeIndexOrNode {
+    fn from(value: NodeIndex) -> Self {
+        NodeIndexOrNode::Index(value)
+    }
 }

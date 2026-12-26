@@ -59,7 +59,7 @@ pub fn Sidebar(
                 />
                 // Shorter steps are more precise, but slower to calculate.
                 <NumberInput
-                    label="Time step (higher -> lower res)"
+                    label="Time steps\n(higher -> lower res)"
                     unit="ps"
                     scale=1e-12
                     min=10.0
@@ -245,10 +245,9 @@ fn TraceConfig(
             title=format!("Trace {}", trace_index.index())
             disabled
             on_remove=move |_| {
-                edit
-                    .run(PcbEdit::RemoveTrace {
-                        trace_index,
-                    })
+                edit.run(PcbEdit::RemoveTrace {
+                    trace_index,
+                })
             }
         >
             <p>{move || len().map(|len| format!("Length: {len:.2} m"))}</p>
