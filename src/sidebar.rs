@@ -59,7 +59,7 @@ pub fn Sidebar(
                 />
                 // Shorter steps are more precise, but slower to calculate.
                 <NumberInput
-                    label="Time step"
+                    label="Time step (higher -> lower res)"
                     unit="ps"
                     scale=1e-12
                     min=10.0
@@ -121,8 +121,7 @@ pub fn ElapsedTime(waves: Signal<Option<TraceWaves>>) -> impl IntoView {
 
     view! {
         <p class="border-kicad-red bg-kicad-beige border-2 px-3 py-1 tabular-nums">
-            "Time passed: "
-            <span class="font-bold">{move || format_time(elapsed())}</span>
+            "Time passed: " <span class="font-bold">{move || format_time(elapsed())}</span>
         </p>
     }
 }
@@ -156,8 +155,7 @@ fn SpeedSlider(
                 step=0.1
                 value=Signal::derive(move || steps_per_s.get().log2())
                 on_change=move |exponent: f64| on_speed.run(exponent.exp2())
-            />
-            <span class="tabular-nums">"1 second = " {simulated} " in the simulation"</span>
+            /> <span class="tabular-nums">"1 second = " {simulated} " in the simulation"</span>
         </label>
     }
 }
@@ -246,7 +244,12 @@ fn TraceConfig(
         <Card
             title=format!("Trace {}", trace_index.index())
             disabled
-            on_remove=move |_| edit.run(PcbEdit::RemoveTrace { trace_index })
+            on_remove=move |_| {
+                edit
+                    .run(PcbEdit::RemoveTrace {
+                        trace_index,
+                    })
+            }
         >
             <p>{move || len().map(|len| format!("Length: {len:.2} m"))}</p>
             <NumberInput
@@ -396,7 +399,13 @@ fn NodeConfig(
                 })
                 on_change=set(|n, value| {
                     if let SourceWaveform::Pulse { width_s, .. } = waveform(n) {
-                        set_waveform(n, SourceWaveform::Pulse { t0_s: value, width_s });
+                        set_waveform(
+                            n,
+                            SourceWaveform::Pulse {
+                                t0_s: value,
+                                width_s,
+                            },
+                        );
                     }
                 })
             />
@@ -412,7 +421,13 @@ fn NodeConfig(
                 })
                 on_change=set(|n, value| {
                     if let SourceWaveform::Pulse { t0_s, .. } = waveform(n) {
-                        set_waveform(n, SourceWaveform::Pulse { t0_s, width_s: value });
+                        set_waveform(
+                            n,
+                            SourceWaveform::Pulse {
+                                t0_s,
+                                width_s: value,
+                            },
+                        );
                     }
                 })
             />
@@ -431,7 +446,13 @@ fn NodeConfig(
                 })
                 on_change=set(|n, value| {
                     if let SourceWaveform::SineBurst { cycles, .. } = waveform(n) {
-                        set_waveform(n, SourceWaveform::SineBurst { freq_hz: value, cycles });
+                        set_waveform(
+                            n,
+                            SourceWaveform::SineBurst {
+                                freq_hz: value,
+                                cycles,
+                            },
+                        );
                     }
                 })
             />
@@ -446,7 +467,13 @@ fn NodeConfig(
                 })
                 on_change=set(|n, value| {
                     if let SourceWaveform::SineBurst { freq_hz, .. } = waveform(n) {
-                        set_waveform(n, SourceWaveform::SineBurst { freq_hz, cycles: value });
+                        set_waveform(
+                            n,
+                            SourceWaveform::SineBurst {
+                                freq_hz,
+                                cycles: value,
+                            },
+                        );
                     }
                 })
             />
@@ -461,15 +488,27 @@ fn NodeConfig(
                 min=0.0
                 disabled
                 value=get(|n| match waveform(n) {
-                    SourceWaveform::Step { rise_s } | SourceWaveform::CosineRamp { rise_s } => rise_s,
+                    SourceWaveform::Step { rise_s } | SourceWaveform::CosineRamp { rise_s } => {
+                        rise_s
+                    }
                     _ => 0.0,
                 })
                 on_change=set(|n, value| match waveform(n) {
                     SourceWaveform::Step { .. } => {
-                        set_waveform(n, SourceWaveform::Step { rise_s: value })
+                        set_waveform(
+                            n,
+                            SourceWaveform::Step {
+                                rise_s: value,
+                            },
+                        )
                     }
                     SourceWaveform::CosineRamp { .. } => {
-                        set_waveform(n, SourceWaveform::CosineRamp { rise_s: value })
+                        set_waveform(
+                            n,
+                            SourceWaveform::CosineRamp {
+                                rise_s: value,
+                            },
+                        )
                     }
                     _ => {}
                 })
