@@ -41,7 +41,7 @@ impl ExamplePCBs {
         let r_per_m = 5.0;
 
         let source = Element::Source {
-            voltage: 3.0,
+            voltage: 1.5,
             voltage_ramp: SourceWaveform::CosineRamp { rise_s: 5e-9 },
             r: 0.0,
         };
