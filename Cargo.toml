@@ -16,6 +16,7 @@ bevy = { version = "0.20", default-features = false, features = [
     "pan_orbit_camera",
 ] }
 petgraph = "0.8.3"
+pulldown-cmark = { version = "0.13", default-features = false, features = ["html"] }
 
 # Enable a small amount of optimization in the dev profile.
 [profile.dev]
