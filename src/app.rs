@@ -1,7 +1,7 @@
 use crate::article::Article;
 use crate::camera_input::CustomInputPlugin;
 use crate::example_pcbs::ExamplePCBs;
-use crate::sidebar::{Button, ElapsedTime, FpsCounter, Sidebar};
+use crate::sidebar::{Button, ElapsedTime, ExampleSelect, FpsCounter, Sidebar};
 use crate::simulation::{
     Coord, Editable, Element, PCB, PcbEdit, PcbSnapshot, Running, SimulationState, TraceWaves, dist,
 };
@@ -83,6 +83,7 @@ pub fn App() -> impl IntoView {
     let running = Signal::derive(move || status.get().running);
     let (sidebar_visible, set_sidebar_visible) = signal(true);
     let (article_visible, set_article_visible) = signal(true);
+    let (example, set_example) = signal(ExamplePCBs::Landing);
 
     view! {
         <div class="fixed inset-0">
@@ -128,6 +129,15 @@ pub fn App() -> impl IntoView {
                     </div>
                 </Show>
                 <div class="absolute top-4 right-4 flex flex-col items-end gap-2">
+                    <div class="pointer-events-auto">
+                        <ExampleSelect
+                            example
+                            on_change=move |new| {
+                                set_example.set(new);
+                                edit_pcb.run(PcbEdit::LoadExample(new));
+                            }
+                        />
+                    </div>
                     <ElapsedTime waves />
                     <FpsCounter fps=Signal::derive(move || fps.get()) />
                     <Show when=move || !article_visible.get()>
@@ -142,7 +152,7 @@ pub fn App() -> impl IntoView {
 
             <Show when=move || article_visible.get()>
                 <div class="w-[45%] shrink-0 p-4 *:pointer-events-auto">
-                    <Article on_hide=move |_| set_article_visible.set(false) />
+                    <Article example on_hide=move |_| set_article_visible.set(false) />
                 </div>
             </Show>
         </div>
@@ -333,12 +343,28 @@ fn reset_simulation(world: &mut World) {
 }
 
 /// Applies the edits from Leptos. If the simulation is running, this stops it, and
-/// `apply_status` starts it again at the end of the same frame, except after a reset.
+/// `apply_status` starts it again at the end of the same frame, except after a reset or a new
+/// example.
 fn apply_pcb_edits(world: &mut World) {
     let edits: Vec<_> = world.resource_mut::<Messages<PcbEdit>>().drain().collect();
 
-    if edits.iter().any(|edit| matches!(edit, PcbEdit::Reset)) {
+    let loads_example = edits
+        .iter()
+        .any(|edit| matches!(edit, PcbEdit::LoadExample(_)));
+
+    if loads_example || edits.iter().any(|edit| matches!(edit, PcbEdit::Reset)) {
         world.resource_mut::<SimStatus>().running = false;
+    }
+
+    // The new PCB reuses the indices, so its parts would inherit the selection of the old ones.
+    if loads_example {
+        let selected: Vec<_> = world
+            .query_filtered::<Entity, QueryWith<Selected>>()
+            .iter(world)
+            .collect();
+        for entity in selected {
+            world.entity_mut(entity).remove::<Selected>();
+        }
     }
 
     let Some(mut pcb) = make_editable(world) else {

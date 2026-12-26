@@ -1,6 +1,6 @@
 use std::{collections::VecDeque, f64::consts::PI, marker::PhantomData, ops::Deref, sync::Arc};
 
-use leptos::html::tr;
+use crate::example_pcbs::ExamplePCBs;
 use petgraph::{
     Directed,
     graph::{EdgeIndex, NodeIndex},
@@ -83,6 +83,8 @@ pub enum PcbEdit {
     SetTimeStep {
         dt_s: f64,
     },
+    /// Stops the simulation, and replaces the whole PCB.
+    LoadExample(ExamplePCBs),
     /// Stops the simulation, and sets the waves and the time back to zero.
     Reset,
 }
@@ -340,6 +342,10 @@ impl PCB<Editable> {
                     self.resize_cells(trace_index);
                 }
                 self.reset();
+                Some(())
+            }
+            PcbEdit::LoadExample(example) => {
+                *self = example.pcb();
                 Some(())
             }
             PcbEdit::Reset => {

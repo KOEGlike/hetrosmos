@@ -1,6 +1,6 @@
 use crate::simulation::{Editable, Element, NodeIndexOrNode, PCB, SourceWaveform, Trace};
 
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ExamplePCBs {
     Landing,
     ImpedanceMatching,
@@ -9,6 +9,13 @@ pub enum ExamplePCBs {
 }
 
 impl ExamplePCBs {
+    pub const ALL: [ExamplePCBs; 4] = [
+        ExamplePCBs::Landing,
+        ExamplePCBs::ImpedanceMatching,
+        ExamplePCBs::TerminationResistor,
+        ExamplePCBs::Branching,
+    ];
+
     pub const fn title(&self) -> &'static str {
         match self {
             ExamplePCBs::Landing => "Landing",

@@ -9,7 +9,7 @@ fn markdown_to_html(markdown: &str) -> String {
     out
 }
 
-/// The text next to the 3D view, written in `article.md`. The classes style plain `h1`, `h2`, `p`, `ul` and `code` elements.
+/// The text next to the 3D view, written in `articles/*.md`. The classes style plain `h1`, `h2`, `p`, `ul` and `code` elements.
 #[component]
 pub fn Article(
     #[prop(into)] on_hide: Callback<()>,

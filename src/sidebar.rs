@@ -1,4 +1,5 @@
 use crate::app::{Fps, SelectedElements, TraceOrNode};
+use crate::example_pcbs::ExamplePCBs;
 use crate::simulation::{Element, Node, PcbEdit, PcbSnapshot, SourceWaveform, Trace, TraceWaves};
 use leptos::{ev, html, prelude::*, web_sys};
 use petgraph::graph::{EdgeIndex, NodeIndex};
@@ -112,6 +113,44 @@ fn format_time(seconds: f64) -> String {
         .find(|(scale, _)| seconds * (1.0 + 1e-9) >= *scale)
         .unwrap_or(&(1e-12, "ps"));
     format!("{:.2} {unit}", seconds / scale)
+}
+
+/// Picks which example board and article are shown.
+#[component]
+pub fn ExampleSelect(
+    #[prop(into)] example: Signal<ExamplePCBs>,
+    #[prop(into)] on_change: Callback<ExamplePCBs>,
+) -> impl IntoView {
+    let select = move |event| {
+        let title = event_target_value(&event);
+        if let Some(example) = ExamplePCBs::ALL.into_iter().find(|e| e.title() == title) {
+            on_change.run(example);
+        }
+    };
+
+    view! {
+        <label class="border-kicad-red bg-kicad-beige flex items-center gap-2 border-2 px-3 py-1">
+            "Example:"
+            <select
+                class="outline-kicad-red bg-white px-2 outline-1 focus:outline-2"
+                on:change=select
+            >
+                {ExamplePCBs::ALL
+                    .map(|option| {
+                        view! {
+                            <option
+                                value=option.title()
+                                prop:selected=move || example.get() == option
+                            >
+                                {option.title()}
+                            </option>
+                        }
+                    })
+                    .into_iter()
+                    .collect_view()}
+            </select>
+        </label>
+    }
 }
 
 /// The simulated time since the wave started.
