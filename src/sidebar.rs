@@ -706,7 +706,7 @@ fn NumberInput(
 
     view! {
         <label class="flex items-center gap-2">
-            <span class="flex-1">{label}</span>
+            <span class="flex-1 whitespace-pre-line">{label}</span>
             <input
                 node_ref=input
                 type="number"
@@ -737,7 +737,7 @@ fn Select(
 ) -> impl IntoView {
     view! {
         <label class="flex items-center gap-2">
-            <span class="flex-1">{label}</span>
+            <span class="flex-1 whitespace-pre-line">{label}</span>
             <select
                 class="outline-kicad-red w-42 bg-white px-2 py-1 outline-1 focus:outline-2 disabled:opacity-50"
                 disabled=move || disabled.get()
