@@ -43,7 +43,7 @@ impl ExamplePCBs {
         let source = Element::Source {
             voltage: 3.0,
             voltage_ramp: SourceWaveform::CosineRamp { rise_s: 5e-9 },
-            r: 50.0,
+            r: 0.0,
         };
 
         let trace_50_ohm = Trace::new(r_per_m, 50.0, vel);
