@@ -49,6 +49,7 @@ impl ExamplePCBs {
         let trace_50_ohm = Trace::new(r_per_m, 50.0, vel);
         let trace_100_ohm = trace_50_ohm.clone().with_impedance(100.0);
 
+        let element_10_ohm = Element::RToGND(10.0);
         let element_50_ohm = Element::RToGND(50.0);
         let element_100_ohm = Element::RToGND(100.0);
 
@@ -56,7 +57,7 @@ impl ExamplePCBs {
             ExamplePCBs::Landing => {
                 let a = pcb.add_node((-1.0, 0.0), Some(source));
                 let b = pcb.add_node((2.0, 0.0), None);
-                let c = pcb.add_node((4.0, 4.0), Some(Element::RToGND(50.0)));
+                let c = pcb.add_node((4.0, 4.0), Some(element_50_ohm));
                 let d = pcb.add_node((4.0, -2.0), None);
                 let e = pcb.add_node((6.0, -4.0), None);
 
@@ -87,18 +88,32 @@ impl ExamplePCBs {
                 pcb.add_trace(b, c.into(), trace_100_ohm.clone()).unwrap();
             }
             ExamplePCBs::TerminationResistors => {
-                let center_offset = 2.0;
+                let center_offset = 4.0;
+
+                let a = pcb.add_node((2.0 * center_offset, 0.0), Some(source));
+                let b = pcb.add_node((2.0 * center_offset, 3.0), Some(element_50_ohm));
+                let c = pcb.add_node((2.0 * center_offset, 6.0), None);
+
+                pcb.add_trace(a, b.into(), trace_50_ohm.clone()).unwrap();
+                pcb.add_trace(b, c.into(), trace_50_ohm.clone()).unwrap();
 
                 let a = pcb.add_node((center_offset, 0.0), Some(source));
                 let b = pcb.add_node((center_offset, 3.0), None);
-                let c = pcb.add_node((center_offset, 6.0), Some(element_50_ohm));
+                let c = pcb.add_node((center_offset, 6.0), Some(element_10_ohm));
+
+                pcb.add_trace(a, b.into(), trace_50_ohm.clone()).unwrap();
+                pcb.add_trace(b, c.into(), trace_50_ohm.clone()).unwrap();
+
+                let a = pcb.add_node((0.0, 0.0), Some(source));
+                let b = pcb.add_node((0.0, 3.0), None);
+                let c = pcb.add_node((0.0, 6.0), Some(element_50_ohm));
 
                 pcb.add_trace(a, b.into(), trace_50_ohm.clone()).unwrap();
                 pcb.add_trace(b, c.into(), trace_50_ohm.clone()).unwrap();
 
                 let a = pcb.add_node((-center_offset, 0.0), Some(source));
-                let b = pcb.add_node((-center_offset, 3.0), Some(element_50_ohm));
-                let c = pcb.add_node((-center_offset, 6.0), None);
+                let b = pcb.add_node((-center_offset, 3.0), None);
+                let c = pcb.add_node((-center_offset, 6.0), Some(element_100_ohm));
 
                 pcb.add_trace(a, b.into(), trace_50_ohm.clone()).unwrap();
                 pcb.add_trace(b, c.into(), trace_50_ohm.clone()).unwrap();
