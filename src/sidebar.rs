@@ -229,7 +229,11 @@ const CONTROLS: &[(&str, &str)] = &[
     ("R", "Stop and reset"),
     ("A", "Place a node"),
     ("Drag a node", "Move it"),
-    ("Left Ctrl + click", "Select a node or trace"),
+    ("Left click", "Select single node or trace"),
+    (
+        "Left Ctrl + Left click",
+        "Select multiple nodes and/or traces",
+    ),
     ("Click empty space", "Deselect everything"),
     ("Left drag", "Move the camera"),
     ("Right drag", "Rotate the camera"),

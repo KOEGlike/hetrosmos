@@ -57,7 +57,7 @@ impl ExamplePCBs {
             ExamplePCBs::Landing => {
                 let a = pcb.add_node((-1.0, 0.0), Some(source));
                 let b = pcb.add_node((2.0, 0.0), None);
-                let c = pcb.add_node((4.0, 4.0), Some(element_50_ohm));
+                let c = pcb.add_node((6.0, 4.0), Some(element_50_ohm));
                 let d = pcb.add_node((4.0, -2.0), None);
                 let e = pcb.add_node((6.0, -4.0), None);
 

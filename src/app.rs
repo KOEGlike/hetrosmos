@@ -255,12 +255,18 @@ impl Plugin for PCBVisualisationPlugin {
 
         app.add_systems(
             Update,
+            single_select.run_if(
+                not(input_pressed(KeyCode::ControlLeft))
+                    .and_eager(input_just_pressed(MouseButton::Left)),
+            ),
+        );
+        app.add_systems(
+            Update,
             toggle_select.run_if(
                 input_pressed(KeyCode::ControlLeft)
                     .and_eager(input_just_pressed(MouseButton::Left)),
             ),
         );
-
         app.add_systems(
             Update,
             remove_all_selection.run_if(input_just_pressed(MouseButton::Left)),
@@ -1025,6 +1031,24 @@ fn toggle_select(
     }
 }
 
+fn single_select(
+    parts: Query<(Entity, &Hovered, Has<Selected>), Or<(QueryWith<TraceRef>, QueryWith<NodeRef>)>>,
+    mut commands: Commands,
+) {
+    let Some(hovered_entity) = parts
+        .iter()
+        .find_map(|(entity, hovered, _)| if hovered.get() { Some(entity) } else { None })
+    else {
+        return;
+    };
+
+    for (entity, _, _) in &parts {
+        commands.entity(entity).remove::<Selected>();
+    }
+
+    commands.entity(hovered_entity).insert(Selected);
+}
+
 fn remove_all_selection(
     parts: Query<Entity, (Or<(QueryWith<TraceRef>, QueryWith<NodeRef>)>,)>,
     hover_map: Res<HoverMap>,
@@ -1034,12 +1058,7 @@ fn remove_all_selection(
         return;
     };
 
-    if hits
-        .into_iter()
-        .filter(|e| parts.get(*e.0).is_ok())
-        .next()
-        .is_some()
-    {
+    if hits.into_iter().any(|e| parts.get(*e.0).is_ok()) {
         return;
     }
 
