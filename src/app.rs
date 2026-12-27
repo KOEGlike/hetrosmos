@@ -229,9 +229,7 @@ impl Plugin for PCBVisualisationPlugin {
                 toggle_status.run_if(input_just_pressed(KeyCode::Space)),
                 reset_simulation.run_if(input_just_pressed(KeyCode::KeyR)),
                 place_node.run_if(
-                    input_just_pressed(MouseButton::Middle)
-                        .or_eager(input_just_pressed(KeyCode::KeyA))
-                        .and_eager(resource_exists::<PCB<Editable>>),
+                    input_just_pressed(KeyCode::KeyA).and_eager(resource_exists::<PCB<Editable>>),
                 ),
                 // Leaves the PCB editable, so that the systems below see the change.
                 apply_pcb_edits.run_if(on_message::<PcbEdit>),

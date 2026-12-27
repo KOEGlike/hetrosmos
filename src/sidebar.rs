@@ -227,7 +227,7 @@ fn Slider(
 const CONTROLS: &[(&str, &str)] = &[
     ("Space", "Play or pause"),
     ("R", "Stop and reset"),
-    ("A or middle click", "Place a node"),
+    ("A", "Place a node"),
     ("Drag a node", "Move it"),
     ("Left Ctrl + click", "Select a node or trace"),
     ("Click empty space", "Deselect everything"),
