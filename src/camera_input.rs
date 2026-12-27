@@ -1,14 +1,16 @@
+//! This is copy pasted from an example and slightly edited
+//!
 //! Provides custom example input plugin for the camera.
 //! Based on the input plugin from `bevy_editor_cam`. This will later be replaced with a first-party input-manager-integrated solution.
 
 use bevy::app::prelude::*;
-use bevy::camera::{prelude::*, RenderTarget};
+use bevy::camera::{RenderTarget, prelude::*};
 use bevy::ecs::prelude::*;
 use bevy::input::{
     mouse::{MouseScrollUnit, MouseWheel},
     prelude::*,
 };
-use bevy::math::{prelude::*, DVec2, DVec3};
+use bevy::math::{DVec2, DVec3, prelude::*};
 use bevy::platform::collections::HashMap;
 use bevy::prelude::*;
 use bevy::window::{PrimaryWindow, Window};
@@ -72,6 +74,7 @@ pub fn custom_camera_inputs(
     mut controller: MessageWriter<PanOrbitCameraInputMessage>,
     mut mouse_wheel: MessageReader<MouseWheel>,
     mouse_input: Res<ButtonInput<MouseButton>>,
+    keyboard_input: Res<ButtonInput<KeyCode>>,
     cameras: Query<(Entity, &Camera, &RenderTarget, &PanOrbitCamera)>,
     primary_window: Query<Entity, With<PrimaryWindow>>,
 ) {
@@ -111,7 +114,10 @@ pub fn custom_camera_inputs(
                     continue; // Pointer must be in viewport to start a motion.
                 };
 
-                if mouse_input.just_pressed(orbit_start) {
+                if mouse_input.just_pressed(orbit_start)
+                    || (mouse_input.just_pressed(pan_start)
+                        && keyboard_input.pressed(KeyCode::ShiftLeft))
+                {
                     controller.write(PanOrbitCameraInputMessage::Start {
                         kind: MotionKind::OrbitZoom,
                         camera,

@@ -236,7 +236,10 @@ const CONTROLS: &[(&str, &str)] = &[
     ),
     ("Click empty space", "Deselect everything"),
     ("Left drag", "Move the camera"),
-    ("Right drag", "Rotate the camera"),
+    (
+        "Right drag or Left Shift + Left drag",
+        "Rotate the camera",
+    ),
     ("Scroll", "Zoom"),
 ];
 

@@ -257,6 +257,7 @@ impl Plugin for PCBVisualisationPlugin {
             Update,
             single_select.run_if(
                 not(input_pressed(KeyCode::ControlLeft))
+                    .and_eager(not(input_pressed(KeyCode::ShiftLeft)))
                     .and_eager(input_just_pressed(MouseButton::Left)),
             ),
         );
@@ -264,12 +265,16 @@ impl Plugin for PCBVisualisationPlugin {
             Update,
             toggle_select.run_if(
                 input_pressed(KeyCode::ControlLeft)
+                    .and_eager(not(input_pressed(KeyCode::ShiftLeft)))
                     .and_eager(input_just_pressed(MouseButton::Left)),
             ),
         );
         app.add_systems(
             Update,
-            remove_all_selection.run_if(input_just_pressed(MouseButton::Left)),
+            remove_all_selection.run_if(
+                not(input_pressed(KeyCode::ShiftLeft))
+                    .and_eager(input_just_pressed(MouseButton::Left)),
+            ),
         );
 
         app.add_systems(Update, report_elements);
@@ -959,10 +964,13 @@ fn place_node(
 fn drag_node(
     drag: On<PointerDrag>, // the event: which entity, where the cursor is
     nodes: Query<&NodeRef>,
-    camera: Single<(&Camera, &GlobalTransform)>,
+    camera: Single<(&Camera, &GlobalTransform, &PanOrbitCamera)>,
     pcb: Option<ResMut<PCB<Editable>>>, // None while the simulation runs
 ) {
-    if drag.button != PointerButton::Primary {
+    let (camera, camera_transform, controller) = *camera;
+
+    // Left Shift + Left drag orbits the camera, even when it starts on a node.
+    if drag.button != PointerButton::Primary || controller.current_motion.is_orbiting() {
         return;
     }
 
@@ -973,7 +981,6 @@ fn drag_node(
         return;
     };
 
-    let (camera, camera_transform) = *camera;
     let Some(coord) = cursor_to_pcb(
         camera,
         camera_transform,
