@@ -3,6 +3,8 @@
 //! Provides custom example input plugin for the camera.
 //! Based on the input plugin from `bevy_editor_cam`. This will later be replaced with a first-party input-manager-integrated solution.
 
+use std::sync::atomic::{AtomicBool, Ordering};
+
 use bevy::app::prelude::*;
 use bevy::camera::{RenderTarget, prelude::*};
 use bevy::ecs::prelude::*;
@@ -22,6 +24,28 @@ use bevy::picking::pointer::{
 use bevy::camera_controller::pan_orbit_camera::prelude::{
     component::PanOrbitCamera, inputs::MotionInputs,
 };
+
+static CTRL_CLICK: AtomicBool = AtomicBool::new(false);
+static SHIFT_CLICK: AtomicBool = AtomicBool::new(false);
+
+/// Remembers which modifiers were held when the pointer was pressed, as told by the browser.
+///
+/// Bevy's `ButtonInput<KeyCode>` misses a key that goes down while a sidebar button or the article
+/// has the keyboard focus. The pointer event always knows. Must run before the canvas gets the event.
+pub fn record_click_modifiers(ctrl: bool, shift: bool) {
+    CTRL_CLICK.store(ctrl, Ordering::Relaxed);
+    SHIFT_CLICK.store(shift, Ordering::Relaxed);
+}
+
+/// Whether Ctrl was held at the last pointer press.
+pub fn ctrl_click() -> bool {
+    CTRL_CLICK.load(Ordering::Relaxed)
+}
+
+/// Whether Shift was held at the last pointer press.
+pub fn shift_click() -> bool {
+    SHIFT_CLICK.load(Ordering::Relaxed)
+}
 
 /// The type of mutually exclusive camera motion.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -74,7 +98,6 @@ pub fn custom_camera_inputs(
     mut controller: MessageWriter<PanOrbitCameraInputMessage>,
     mut mouse_wheel: MessageReader<MouseWheel>,
     mouse_input: Res<ButtonInput<MouseButton>>,
-    keyboard_input: Res<ButtonInput<KeyCode>>,
     cameras: Query<(Entity, &Camera, &RenderTarget, &PanOrbitCamera)>,
     primary_window: Query<Entity, With<PrimaryWindow>>,
 ) {
@@ -115,8 +138,7 @@ pub fn custom_camera_inputs(
                 };
 
                 if mouse_input.just_pressed(orbit_start)
-                    || (mouse_input.just_pressed(pan_start)
-                        && keyboard_input.pressed(KeyCode::ShiftLeft))
+                    || (mouse_input.just_pressed(pan_start) && shift_click())
                 {
                     controller.write(PanOrbitCameraInputMessage::Start {
                         kind: MotionKind::OrbitZoom,

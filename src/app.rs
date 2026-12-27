@@ -1,11 +1,11 @@
 use crate::article::Article;
-use crate::camera_input::CustomInputPlugin;
+use crate::camera_input::{CustomInputPlugin, ctrl_click, record_click_modifiers, shift_click};
 use crate::example_pcbs::ExamplePCBs;
 use crate::sidebar::{Button, ElapsedTime, ExampleSelect, FpsCounter, Sidebar};
 use crate::simulation::{
     Coord, Editable, Element, PCB, PcbEdit, PcbSnapshot, Running, SimulationState, TraceWaves, dist,
 };
-use bevy::input::common_conditions::{input_just_pressed, input_pressed};
+use bevy::input::common_conditions::input_just_pressed;
 use bevy::picking::hover::HoverMap;
 use bevy::picking::pointer::PointerId;
 use bevy::{
@@ -86,7 +86,12 @@ pub fn App() -> impl IntoView {
     let (example, set_example) = signal(ExamplePCBs::Landing);
 
     view! {
-        <div class="fixed inset-0">
+        <div
+            class="fixed inset-0"
+            on:pointerdown:capture=move |event| {
+                record_click_modifiers(event.ctrl_key(), event.shift_key())
+            }
+        >
             <BevyCanvas init=move || {
                 init_bevy_app(
                     status_duplex,
@@ -256,23 +261,25 @@ impl Plugin for PCBVisualisationPlugin {
         app.add_systems(
             Update,
             single_select.run_if(
-                not(input_pressed(KeyCode::ControlLeft))
-                    .and_eager(not(input_pressed(KeyCode::ShiftLeft)))
+                not(ctrl_click)
+                    .and_eager(not(shift_click))
                     .and_eager(input_just_pressed(MouseButton::Left)),
             ),
         );
         app.add_systems(
             Update,
             toggle_select.run_if(
-                input_pressed(KeyCode::ControlLeft)
-                    .and_eager(not(input_pressed(KeyCode::ShiftLeft)))
+                ctrl_click
+                    .and_eager(not(shift_click))
                     .and_eager(input_just_pressed(MouseButton::Left)),
             ),
         );
         app.add_systems(
             Update,
             remove_all_selection.run_if(
-                not(input_pressed(KeyCode::ShiftLeft))
+                // A Ctrl + click that misses keeps the selection.
+                not(ctrl_click)
+                    .and_eager(not(shift_click))
                     .and_eager(input_just_pressed(MouseButton::Left)),
             ),
         );
@@ -969,7 +976,7 @@ fn drag_node(
 ) {
     let (camera, camera_transform, controller) = *camera;
 
-    // Left Shift + Left drag orbits the camera, even when it starts on a node.
+    // Shift + Left drag orbits the camera, even when it starts on a node.
     if drag.button != PointerButton::Primary || controller.current_motion.is_orbiting() {
         return;
     }

@@ -1,4 +1,5 @@
 @import "tailwindcss";
+@plugin "@tailwindcss/typography";
 @source "./src/**/*.rs";
 
 @theme {
@@ -33,4 +34,20 @@
         9px 10px,
         10px 9px,
         10px 10px;
+}
+
+/* Inline `code` as a small rounded box, like on GitHub and Slack. Code blocks (`pre > code`) are left alone. */
+@utility inline-code-box {
+    & :not(pre) > code {
+        padding: 0.15em 0.4em;
+        border: 1px solid --alpha(var(--color-black) / 15%);
+        border-radius: 0.375rem;
+        background-color: --alpha(var(--color-black) / 8%);
+        color: var(--color-kicad-red);
+        font-size: 0.85em;
+        font-weight: 500;
+        /* Keeps the box whole on both lines when the code wraps. */
+        -webkit-box-decoration-break: clone;
+        box-decoration-break: clone;
+    }
 }

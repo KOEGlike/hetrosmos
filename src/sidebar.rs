@@ -231,13 +231,13 @@ const CONTROLS: &[(&str, &str)] = &[
     ("Drag a node", "Move it"),
     ("Left click", "Select single node or trace"),
     (
-        "Left Ctrl + Left click",
+        "Ctrl + Left click",
         "Select multiple nodes and/or traces",
     ),
     ("Click empty space", "Deselect everything"),
     ("Left drag", "Move the camera"),
     (
-        "Right drag or Left Shift + Left drag",
+        "Right drag or Shift + Left drag",
         "Rotate the camera",
     ),
     ("Scroll", "Zoom"),
