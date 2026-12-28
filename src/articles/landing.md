@@ -1,4 +1,4 @@
-# HETROSMOS: Traveling Electromagnetic Wave Sim
+# HETEROSMOS: Traveling Electromagnetic Wave Sim
 
 In this lil explorable you'll learn about how electromagnetic waves travel in transmission lines, how they are affected by junctions and what the hell impedance is
 
@@ -18,7 +18,7 @@ You can drag the nodes around, select them with Ctrl + Left click, connect two s
 
 In this setup the EM wave propagates from the source (red node) and meets some branches, impedance mismatches, and resistors to GND (black nodes)
 
-You can see how all these building block create a pretty complex system that is pretty hard to understand
+You can see how all these building blocks create a pretty complex system that is pretty hard to understand
 
 ## Other examples
 
@@ -26,4 +26,4 @@ You can load up the other examples with their accompanying explanation articles 
 
 ## Inspiration
 
-<a href="https://youtu.be/2AXv49dDQJw?t=603" target="_blank" rel="noopener noreferrer">This video</a> was the main inspo for this website; it dives even deeper and has a lot clearer explanations of that phenomena described here with much more intuitive analogs.
+<a href="https://youtu.be/2AXv49dDQJw?t=603" target="_blank" rel="noopener noreferrer">This video</a> was the main inspo for this website; it dives even deeper and has a lot clearer explanations of the phenomena described here with much more intuitive analogies.

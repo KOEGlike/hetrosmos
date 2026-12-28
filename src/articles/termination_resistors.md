@@ -16,15 +16,15 @@ Well, it just kinda sends the wrong amount, and assumes that the load is equal t
 
 `impedance` is an intrinsic property of a transmission line, you can change it for example by varying the spacing between the positive and negative conductors, even a transmission line made from superconductors (a material with no resistance) has `impedance`.
 
-When the EM wave/signal reaches the actual load it corrects its guess, if the load had a higher resistance than the impedance, a positive voltage wave is sent from the load, since the load didn't "need" as much current, and the voltage spikes; and if the load had a lower resistance, a negative voltage wave is sent form the load, and the voltage dips. We call these "corrections" reflections.
+When the EM wave/signal reaches the actual load it corrects its guess, if the load had a higher resistance than the impedance, a positive voltage wave is sent from the load, since the load didn't "need" as much current, and the voltage spikes; and if the load had a lower resistance, a negative voltage wave is sent from the load, and the voltage dips. We call these "corrections" reflections.
 
 But something interesting happens when the load has the same resistance as the impedance of the transmission line: there is no reflection, since the "guess" was correct, the supply sent a current based on the impedance, which actually matched the load. To prevent reflections when a transmission line ends we use `termination resistors` with the same resistance as the impedance of the transmission line, because they stop reflections and terminate a transmission line cleanly.
 
 The 4 cases in the example are:
 
-1. the termination resistor has a lower resistance than the impedance of the transmission line
+1. the termination resistor has a higher resistance than the impedance of the transmission line
 2. the resistance and the impedance match
-3. the resistance is higher than the impedance
+3. the resistance is lower than the impedance
 4. the resistance and impedance match, but the resistor is in the middle of the transmission line
 
 The only one which doesn't have reflections is case nr. 2
@@ -36,4 +36,4 @@ The only one which doesn't have reflections is case nr. 2
 - `resistance` - this is like an obstruction in a tube which slows down the water, the lower the resistance the higher the current, measured in ohms
 - `resistor/load` - an element in a circuit which provides `resistance`
 - `electromagnetic waves` - a lot of things fall into the category of EM waves, like light, radio waves, x-rays, etc., but what's most important to us is that electrical signals travel as EM waves
-- `transmission line` - a pair of "positive" and "negative" wires, which guide the EM wave/electricity, electricity always travels in loops (this is where circuit some from), and always has a forward and return path
+- `transmission line` - a pair of "positive" and "negative" wires, which guide the EM wave/electricity, electricity always travels in loops (this is where circuit comes from), and always has a forward and return path
