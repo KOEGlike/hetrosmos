@@ -38,7 +38,7 @@ impl ExamplePCBs {
         let mut pcb: PCB<Editable> = PCB::new(5e-10 / 5.0, 1.0);
 
         let vel = 1.5e8;
-        let r_per_m = 5.0;
+        let r_per_m = 0.0;
 
         let source = Element::Source {
             voltage: 1.5,
@@ -46,7 +46,7 @@ impl ExamplePCBs {
             r: 0.0,
         };
 
-        let trace_50_ohm = Trace::new(r_per_m, 0.0, vel);
+        let trace_50_ohm = Trace::new(r_per_m, 50.0, vel);
         let trace_100_ohm = trace_50_ohm.clone().with_impedance(100.0);
 
         let element_10_ohm = Element::RToGND(10.0);
