@@ -3,7 +3,7 @@ use crate::simulation::{Editable, Element, NodeIndexOrNode, PCB, SourceWaveform,
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ExamplePCBs {
     Landing,
-    ImpedanceMatching,
+    ImpedanceMismatch,
     TerminationResistors,
     Branching,
 }
@@ -12,14 +12,14 @@ impl ExamplePCBs {
     pub const ALL: [ExamplePCBs; 4] = [
         ExamplePCBs::Landing,
         ExamplePCBs::TerminationResistors,
-        ExamplePCBs::ImpedanceMatching,
+        ExamplePCBs::ImpedanceMismatch,
         ExamplePCBs::Branching,
     ];
 
     pub const fn title(&self) -> &'static str {
         match self {
             ExamplePCBs::Landing => "Landing",
-            ExamplePCBs::ImpedanceMatching => "Impedance Matching",
+            ExamplePCBs::ImpedanceMismatch => "Impedance Mismatch",
             ExamplePCBs::TerminationResistors => "Termination Resistors",
             ExamplePCBs::Branching => "Branching",
         }
@@ -28,7 +28,7 @@ impl ExamplePCBs {
     pub const fn article(&self) -> &'static str {
         match self {
             ExamplePCBs::Landing => include_str!("articles/landing.md"),
-            ExamplePCBs::ImpedanceMatching => include_str!("articles/impedance_matching.md"),
+            ExamplePCBs::ImpedanceMismatch => include_str!("articles/impedance_mismatch.md"),
             ExamplePCBs::TerminationResistors => include_str!("articles/termination_resistors.md"),
             ExamplePCBs::Branching => include_str!("articles/branching.md"),
         }
@@ -70,7 +70,7 @@ impl ExamplePCBs {
                 pcb.add_trace(d, NodeIndexOrNode::Index(e), trace_100_ohm.clone())
                     .unwrap();
             }
-            ExamplePCBs::ImpedanceMatching => {
+            ExamplePCBs::ImpedanceMismatch => {
                 let center_offset = 2.0;
 
                 let a = pcb.add_node((center_offset, 0.0), Some(source));
@@ -133,8 +133,8 @@ impl ExamplePCBs {
 
                 let a = pcb.add_node((-center_offset, 0.0), Some(source));
                 let b = pcb.add_node((-center_offset, 3.0), None);
-                let c = pcb.add_node((-center_offset - second_offset, 6.0), Some(element_100_ohm));
-                let d = pcb.add_node((-center_offset + second_offset, 6.0), Some(element_100_ohm));
+                let c = pcb.add_node((-center_offset - second_offset, 6.0), Some(element_50_ohm));
+                let d = pcb.add_node((-center_offset + second_offset, 6.0), Some(element_50_ohm));
 
                 pcb.add_trace(a, b.into(), trace_50_ohm.clone()).unwrap();
                 pcb.add_trace(b, c.into(), trace_50_ohm.clone()).unwrap();
