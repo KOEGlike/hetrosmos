@@ -25,6 +25,11 @@ pub fn Sidebar(
     let selected_nodes = Memo::new(move |_| selected.get().nodes);
     // False after a reset or an edit, because those set the time back to zero.
     let has_waves = move || waves.get().is_some_and(|waves| waves.t_s > 0.0);
+    // Every trace has nodes, so there are no traces either.
+    let is_empty = move || {
+        pcb.get()
+            .is_none_or(|pcb| pcb.get_graph().node_count() == 0)
+    };
     let nothing_selected =
         move || selected_traces.read().is_empty() && selected_nodes.read().is_empty();
 
@@ -70,6 +75,13 @@ pub fn Sidebar(
                     on_change=Callback::new(move |dt_s| edit.run(PcbEdit::SetTimeStep { dt_s }))
                 />
             </div>
+
+            <Button
+                disabled=Signal::derive(move || running.get() || is_empty())
+                on_click=move |_| edit.run(PcbEdit::Clear)
+            >
+                "Delete everything"
+            </Button>
 
             <Show when=move || running.get() || has_waves()>
                 <VoltageGraphs selected pcb waves />

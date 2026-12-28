@@ -360,21 +360,21 @@ fn reset_simulation(world: &mut World) {
 }
 
 /// Applies the edits from Leptos. If the simulation is running, this stops it, and
-/// `apply_status` starts it again at the end of the same frame, except after a reset or a new
-/// example.
+/// `apply_status` starts it again at the end of the same frame, except after a reset, a clear
+/// or a new example.
 fn apply_pcb_edits(world: &mut World) {
     let edits: Vec<_> = world.resource_mut::<Messages<PcbEdit>>().drain().collect();
 
-    let loads_example = edits
+    let replaces_parts = edits
         .iter()
-        .any(|edit| matches!(edit, PcbEdit::LoadExample(_)));
+        .any(|edit| matches!(edit, PcbEdit::LoadExample(_) | PcbEdit::Clear));
 
-    if loads_example || edits.iter().any(|edit| matches!(edit, PcbEdit::Reset)) {
+    if replaces_parts || edits.iter().any(|edit| matches!(edit, PcbEdit::Reset)) {
         world.resource_mut::<SimStatus>().running = false;
     }
 
-    // The new PCB reuses the indices, so its parts would inherit the selection of the old ones.
-    if loads_example {
+    // New parts reuse the indices, so they would inherit the selection of the old ones.
+    if replaces_parts {
         let selected: Vec<_> = world
             .query_filtered::<Entity, QueryWith<Selected>>()
             .iter(world)

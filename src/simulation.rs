@@ -89,6 +89,8 @@ pub enum PcbEdit {
     },
     /// Stops the simulation, and replaces the whole PCB.
     LoadExample(ExamplePCBs),
+    /// Stops the simulation, and removes all traces and nodes.
+    Clear,
     /// Stops the simulation, and sets the waves and the time back to zero.
     Reset,
 }
@@ -353,12 +355,22 @@ impl PCB<Editable> {
                 *self = example.pcb();
                 Some(())
             }
+            PcbEdit::Clear => {
+                self.clear();
+                Some(())
+            }
             PcbEdit::Reset => {
                 self.reset();
                 Some(())
             }
             PcbEdit::SetThickness { .. } | PcbEdit::SetTimeStep { .. } => None,
         }
+    }
+
+    /// Removes all traces and nodes, but keeps the settings of the board.
+    pub fn clear(&mut self) {
+        self.graph.clear();
+        self.reset();
     }
 
     pub fn delete_node(&mut self, node_index: NodeIndex) -> Option<Node> {
