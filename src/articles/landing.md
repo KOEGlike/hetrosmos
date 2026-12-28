@@ -16,9 +16,9 @@ You can drag the nodes around, select them with Ctrl + Left click, connect two s
 
 ## Press Play!
 
-In this setup the EM wave propagates from the source (red node) and meets some branches, impedance mismatches, and resistor to GND (black nodes)
+In this setup the EM wave propagates from the source (red node) and meets some branches, impedance mismatches, and a resistor to GND (black node)
 
-You can see how all these building blocks create a pretty complex system that is pretty hard to understand
+You can see how all these building blocks create a fairly complex system that is pretty hard to understand
 
 ## Other examples
 
