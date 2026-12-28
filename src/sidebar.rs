@@ -855,11 +855,22 @@ fn VoltageGraph(
             b.index()
         ))
     };
-    let highlighted = move || {
-        let selected = selected.read();
-        selected.traces.contains(&trace_index)
-            || selected.hovered == Some(TraceOrNode::Trace(trace_index))
-    };
+    let is_selected = move || selected.read().traces.contains(&trace_index);
+    let hovered =
+        Memo::new(move |_| selected.read().hovered == Some(TraceOrNode::Trace(trace_index)));
+
+    // Scrolls the sidebar just enough to show the whole card, and not at all if it's already visible.
+    let card = NodeRef::<html::Figure>::new();
+    Effect::new(move |_| {
+        if hovered.get()
+            && let Some(card) = card.get()
+        {
+            let options = web_sys::ScrollIntoViewOptions::new();
+            options.set_block(web_sys::ScrollLogicalPosition::Nearest);
+            options.set_behavior(web_sys::ScrollBehavior::Smooth);
+            card.scroll_into_view_with_scroll_into_view_options(&options);
+        }
+    });
 
     // Position along the trace from 0 to 1, distance in meters and voltage.
     let under_pointer = move || {
@@ -876,9 +887,14 @@ fn VoltageGraph(
     };
 
     view! {
-        <figure class="bg-kicad-beige border-kicad-red border p-3 text-sm">
+        <figure
+            node_ref=card
+            class="bg-kicad-beige border-2 p-3 text-sm"
+            class:border-kicad-red=move || !hovered.get()
+            class:border-kicad-blue=hovered
+        >
             <figcaption class="flex justify-between gap-2">
-                <span class="font-bold" class:bg-kicad-yellow=highlighted>
+                <span class="font-bold" class:bg-kicad-yellow=is_selected>
                     {title}
                 </span>
                 <span class="tabular-nums">

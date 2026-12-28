@@ -17,6 +17,12 @@ bevy = { version = "0.20", default-features = false, features = [
 ] }
 petgraph = "0.8.3"
 pulldown-cmark = { version = "0.13", default-features = false, features = ["html"] }
+# Only turns on the parts that Leptos doesn't, used through `leptos::web_sys`.
+web-sys = { version = "0.3", features = [
+    "ScrollBehavior",
+    "ScrollIntoViewOptions",
+    "ScrollLogicalPosition",
+] }
 
 # Enable a small amount of optimization in the dev profile.
 [profile.dev]

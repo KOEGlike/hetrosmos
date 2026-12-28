@@ -3469,6 +3469,7 @@ dependencies = [
  "leptos-bevy-canvas",
  "petgraph",
  "pulldown-cmark",
+ "web-sys",
 ]
 
 [[package]]
