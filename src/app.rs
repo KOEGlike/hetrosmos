@@ -220,7 +220,11 @@ impl Plugin for PCBVisualisationPlugin {
 
         app.add_systems(
             Update,
-            (animate_walls::<Running>, publish_waves).run_if(resource_exists::<PCB<Running>>),
+            // The condition is checked once for both systems, so nothing may remove the PCB after
+            // that check. `apply_status` is the last system that can.
+            (animate_walls::<Running>, publish_waves)
+                .run_if(resource_exists::<PCB<Running>>)
+                .after(apply_status),
         );
 
         app.add_systems(
