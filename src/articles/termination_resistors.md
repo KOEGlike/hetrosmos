@@ -14,7 +14,7 @@ You may ask: _Then what amount of current does the source send to the wire, if i
 
 Well, it just kinda sends the wrong amount, and assumes that the load is equal to the `impedance` (also measured in ohms) of the transmission line.
 
-`impedance` is an intrinsic property of a transmission line, you can change it for example by varying the spacing between the positive and negative conductors, even a transmission line made from superconductors (a material with no resistance) has `impedance`.
+`impedance` is an intrinsic property of a transmission line, you can change it for example by varying the spacing between the positive and negative conductors, even a transmission line made from superconductors (a material with no resistance) has `impedance` (all the conductors in these examples are super conductors).
 
 When the EM wave/signal reaches the actual load it corrects its guess, if the load had a higher resistance than the impedance, a positive voltage wave is sent from the load, since the load didn't "need" as much current, and the voltage spikes; and if the load had a lower resistance, a negative voltage wave is sent from the load, and the voltage dips. We call these "corrections" reflections.
 
