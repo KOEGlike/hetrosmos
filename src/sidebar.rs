@@ -99,6 +99,26 @@ pub fn Sidebar(
                     },
                 )
             }}
+
+            // Two nodes already have the button above.
+            {move || {
+                let nodes = selected_nodes.get();
+                (nodes.len() > 2 && selected_traces.read().is_empty())
+                    .then(|| {
+                        view! {
+                            <Button
+                                disabled=running
+                                on_click=move |_| {
+                                    edit.run(PcbEdit::ChainNodes {
+                                        nodes: nodes.clone(),
+                                    })
+                                }
+                            >
+                                "Chain the nodes with traces"
+                            </Button>
+                        }
+                    })
+            }}
         </div>
     }
 }
@@ -230,16 +250,10 @@ const CONTROLS: &[(&str, &str)] = &[
     ("A", "Place a node"),
     ("Drag a node", "Move it"),
     ("Left click", "Select single node or trace"),
-    (
-        "Ctrl + Left click",
-        "Select multiple nodes and/or traces",
-    ),
+    ("Ctrl + Left click", "Select multiple nodes and/or traces"),
     ("Click empty space", "Deselect everything"),
     ("Left drag", "Move the camera"),
-    (
-        "Right drag or Shift + Left drag",
-        "Rotate the camera",
-    ),
+    ("Right drag or Shift + Left drag", "Rotate the camera"),
     ("Scroll", "Zoom"),
 ];
 
@@ -260,6 +274,7 @@ fn Controls() -> impl IntoView {
                     .collect_view()}
             </dl>
             <p class="text-sm">"Select two nodes to connect them with a trace."</p>
+            <p class="text-sm">"Select three or more nodes to chain them in that order."</p>
             <p class="text-sm">"Keys only work after you click the 3D view."</p>
         </section>
     }

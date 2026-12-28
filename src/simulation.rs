@@ -62,6 +62,10 @@ pub enum PcbEdit {
         a: NodeIndex,
         b: NodeIndex,
     },
+    /// Connects every node to the next one, except where there already is a trace.
+    ChainNodes {
+        nodes: Vec<NodeIndex>,
+    },
     RemoveTrace {
         trace_index: EdgeIndex,
     },
@@ -322,6 +326,7 @@ impl PCB<Editable> {
             PcbEdit::AddTrace { a, b } => self
                 .add_trace(a, NodeIndexOrNode::Index(b), Trace::default())
                 .map(|_| ()),
+            PcbEdit::ChainNodes { nodes } => self.chain_nodes(&nodes),
             PcbEdit::RemoveTrace { trace_index } => self.remove_trace(trace_index).map(|_| ()),
             PcbEdit::RemoveNode { node_index } => self.delete_node(node_index).map(|_| ()),
             // Only the properties: the waves and the number of cells belong to the simulation.
@@ -479,6 +484,23 @@ impl PCB<Editable> {
         self.reset();
 
         Some(trace_index)
+    }
+
+    /// Connects every node to the next one, in order. Pairs that already have a trace, in either
+    /// direction, are skipped. Returns `None` without changing anything if a node doesn't exist.
+    pub fn chain_nodes(&mut self, nodes: &[NodeIndex]) -> Option<()> {
+        if !nodes.iter().all(|node| self.graph.contains_node(*node)) {
+            return None;
+        }
+
+        for pair in nodes.windows(2) {
+            let (a, b) = (pair[0], pair[1]);
+            if a != b && self.graph.find_edge_undirected(a, b).is_none() {
+                self.add_trace(a, NodeIndexOrNode::Index(b), Trace::default())?;
+            }
+        }
+
+        Some(())
     }
 
     pub fn with_add_trace(

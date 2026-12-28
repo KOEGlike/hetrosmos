@@ -51,6 +51,7 @@ pub enum TraceOrNode {
 #[derive(Debug, Clone, PartialEq, Resource)]
 pub struct SelectedElements {
     pub traces: Vec<EdgeIndex>,
+    /// In the order they were selected.
     pub nodes: Vec<NodeIndex>,
     pub hovered: Option<TraceOrNode>,
 }
@@ -1130,6 +1131,13 @@ fn report_elements(
             selected_nodes.push(node.0);
         }
     }
+
+    // In the order they were selected, because that's the order they are chained in. The query
+    // has its own order, so nodes keep their old place, and new ones go to the end.
+    selected_nodes.sort_by_key(|node| {
+        let old_place = elements.nodes.iter().position(|old| old == node);
+        old_place.unwrap_or(usize::MAX)
+    });
 
     // Only counts as a change if something is different. Otherwise the sidebar would be rebuilt
     // on every frame, and its buttons couldn't be clicked.
