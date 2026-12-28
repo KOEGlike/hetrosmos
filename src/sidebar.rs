@@ -877,7 +877,7 @@ fn VoltageGraph(
         let pcb = pcb.get()?;
         let (a, b) = pcb.get_graph().edge_endpoints(trace_index)?;
         Some(format!(
-            "Trace {}: node {} → {}",
+            "Trace {}: node {} -> {}",
             trace_index.index(),
             a.index(),
             b.index()
