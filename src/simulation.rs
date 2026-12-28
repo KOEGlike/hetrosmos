@@ -631,7 +631,7 @@ pub struct Trace {
 
 impl Default for Trace {
     fn default() -> Self {
-        Trace::new(5.0, 50.0, 1.5e8)
+        Trace::new(0.0, 50.0, 1.5e8)
     }
 }
 

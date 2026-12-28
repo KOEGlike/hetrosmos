@@ -32,7 +32,7 @@ The only one which doesn't have reflections is case nr. 2
 ## What do all these words mean???
 
 - `voltage` - think of it like water pressure in a tube, measured in volts
-- `current` - think of it like the amount of water flowing through a tube, measured in amps
+- `current` - think of it like the amount of water flowing through a tube per second, measured in amps
 - `resistance` - this is like an obstruction in a tube which slows down the water, the lower the resistance the higher the current, measured in ohms
 - `resistor/load` - an element in a circuit which provides `resistance`
 - `electromagnetic waves` - a lot of things fall into the category of EM waves, like light, radio waves, x-rays, etc., but what's most important to us is that electrical signals travel as EM waves
