@@ -83,21 +83,6 @@ pub fn Sidebar(
                 "Delete everything"
             </Button>
 
-            <Show when=move || running.get() || has_waves()>
-                <VoltageGraphs selected pcb waves />
-            </Show>
-
-            <Show when=move || !running.get() && nothing_selected()>
-                <Controls />
-            </Show>
-
-            <For each=move || selected_traces.get() key=|trace| *trace let:trace_index>
-                <TraceConfig trace_index pcb edit disabled=running />
-            </For>
-            <For each=move || selected_nodes.get() key=|node| *node let:node_index>
-                <NodeConfig node_index pcb edit disabled=running />
-            </For>
-
             {move || {
                 let [a, b] = selected_nodes.get()[..] else { return None };
                 Some(
@@ -126,11 +111,27 @@ pub fn Sidebar(
                                     })
                                 }
                             >
-                                "Chain the nodes with traces"
+                                "Chain nodes with traces"
                             </Button>
                         }
                     })
             }}
+
+            <Show when=move || running.get() || has_waves()>
+                <VoltageGraphs selected pcb waves />
+            </Show>
+
+            <Show when=move || !running.get() && nothing_selected()>
+                <Controls />
+            </Show>
+
+            <For each=move || selected_traces.get() key=|trace| *trace let:trace_index>
+                <TraceConfig trace_index pcb edit disabled=running />
+            </For>
+            <For each=move || selected_nodes.get() key=|node| *node let:node_index>
+                <NodeConfig node_index pcb edit disabled=running />
+            </For>
+
         </div>
     }
 }
@@ -371,9 +372,9 @@ fn default_element(name: &str) -> Option<Element> {
     match name {
         "Resistor to ground" => Some(Element::RToGND(50.0)),
         "Source" => Some(Element::Source {
-            voltage: 3.0,
+            voltage: 1.5,
             voltage_ramp: default_waveform("Cosine ramp"),
-            r: 50.0,
+            r: 0.0,
         }),
         _ => None,
     }

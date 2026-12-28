@@ -38,7 +38,7 @@ impl ExamplePCBs {
         let mut pcb: PCB<Editable> = PCB::new(5e-10 / 5.0, 1.0);
 
         let vel = 1.5e8;
-        let r_per_m = 0.0;
+        let r_per_m = 0.2;
 
         let source = Element::Source {
             voltage: 1.5,
