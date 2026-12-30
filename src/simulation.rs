@@ -209,9 +209,9 @@ impl PCB<Running> {
                 Some(Element::Source {
                     voltage,
                     voltage_ramp,
-                    r,
-                }) if r == 0.0 => voltage * voltage_ramp.value(self.t_s),
-                Some(Element::RToGND(r)) if r == 0.0 => 0.0,
+                    r: 0.0,
+                }) => voltage * voltage_ramp.value(self.t_s),
+                Some(Element::RToGND(0.0)) => 0.0,
                 _ => {
                     let g: f64 = edge_indices
                         .iter()
@@ -241,9 +241,7 @@ impl PCB<Running> {
                         } => (voltage * voltage_ramp.value(self.t_s)) / r,
                     });
 
-                    let v = v / g;
-
-                    v
+                    v / g
                 }
             };
 
@@ -535,7 +533,7 @@ impl PCB<Editable> {
             let has_element = self
                 .graph
                 .node_weight(node)
-                .map_or(false, |n| n.element.is_some());
+                .is_some_and(|n| n.element.is_some());
 
             if unused && !has_element {
                 self.graph.remove_node(node);

@@ -848,7 +848,7 @@ fn wall_mesh(heights: &[f32], depth: f32, len: f32, pcb_thickness: f32) -> Mesh 
 
         for p in calc_pos(true)
             .into_iter()
-            .chain(calc_pos(false).into_iter())
+            .chain(calc_pos(false))
         {
             positions.push(p);
             colors.push(voltage_color(p.y, 1.5));
@@ -917,7 +917,7 @@ fn voltage_color(v: f32, max_abs: f32) -> [f32; 4] {
     white.mix(&end, t).to_f32_array()
 }
 
-fn trace_depth(impedance: f64) -> f32 {
+fn trace_depth(_impedance: f64) -> f32 {
     0.5
 }
 
